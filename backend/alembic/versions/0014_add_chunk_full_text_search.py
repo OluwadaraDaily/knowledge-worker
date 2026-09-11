@@ -1,8 +1,9 @@
 """Add generated full-text search vectors for chunks."""
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 revision = "0014_add_chunk_full_text_search"
 down_revision = "0013_add_document_enrichment"
