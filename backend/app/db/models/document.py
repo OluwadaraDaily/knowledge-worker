@@ -22,6 +22,9 @@ class Document(Base):
     title: Mapped[str] = mapped_column(String(1024), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(255), nullable=False)
     web_url: Mapped[str | None] = mapped_column(String(2048))
+    parent_folder_ids: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
     google_created_at: Mapped[datetime | None] = timestamp_column()
     google_modified_at: Mapped[datetime | None] = timestamp_column()
     owned_by_me: Mapped[bool] = mapped_column(

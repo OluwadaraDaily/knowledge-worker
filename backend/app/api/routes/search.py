@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from app.db.session import get_session
 from app.services.embeddings import EmbeddingProvider
 from app.services.hybrid_retrieval import HybridSearchResult, search_hybrid
 from app.services.keyword_retrieval import KeywordSearchResult, search_by_keyword
+from app.services.metadata_retrieval import MetadataSearchResult, search_by_metadata
 from app.services.vector_retrieval import VectorSearchResult, search_by_vector
 
 
@@ -47,6 +49,28 @@ class HybridSearchResponse(VectorSearchResponse):
 
 def _hybrid_response(result: HybridSearchResult) -> HybridSearchResponse:
     return HybridSearchResponse.model_validate(result, from_attributes=True)
+
+
+class MetadataSearchResponse(BaseModel):
+    document_id: UUID
+    title: str
+    document_type: str | None
+    web_url: str | None
+    google_created_at: datetime | None
+    google_modified_at: datetime | None
+    parent_folder_ids: list[str]
+
+
+def _metadata_response(result: MetadataSearchResult) -> MetadataSearchResponse:
+    return MetadataSearchResponse(
+        document_id=result.document_id,
+        title=result.title,
+        document_type=result.document_type,
+        web_url=result.web_url,
+        google_created_at=result.google_created_at,
+        google_modified_at=result.google_modified_at,
+        parent_folder_ids=list(result.parent_folder_ids),
+    )
 
 
 @search_router.get(
@@ -147,3 +171,42 @@ def hybrid_search(
             status_code=503, detail="Hybrid search is temporarily unavailable"
         ) from error
     return [_hybrid_response(result) for result in results]
+
+
+@search_router.get(
+    "/metadata",
+    response_model=list[MetadataSearchResponse],
+    summary="Search indexed documents by metadata",
+)
+def metadata_search(
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+    title: str | None = Query(default=None, max_length=1024),
+    document_type: str | None = Query(default=None, max_length=100),
+    folder_id: str | None = Query(default=None, min_length=1, max_length=255),
+    modified_after: datetime | None = None,
+    modified_before: datetime | None = None,
+    sort_by: str = Query(default="modified_at"),
+    descending: bool = True,
+    limit: int = Query(default=10, ge=1, le=100),
+) -> list[MetadataSearchResponse]:
+    try:
+        results = search_by_metadata(
+            session,
+            connection.user_id,
+            title=title,
+            document_type=document_type,
+            folder_id=folder_id,
+            modified_after=modified_after,
+            modified_before=modified_before,
+            sort_by=sort_by,
+            descending=descending,
+            limit=limit,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except SQLAlchemyError as error:
+        raise HTTPException(
+            status_code=503, detail="Metadata search is temporarily unavailable"
+        ) from error
+    return [_metadata_response(result) for result in results]

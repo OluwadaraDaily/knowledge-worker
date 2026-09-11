@@ -36,6 +36,7 @@ def persist_document_and_content(
     document.title = drive_file.name
     document.mime_type = drive_file.mime_type
     document.web_url = drive_file.web_url
+    document.parent_folder_ids = list(drive_file.parents)
     document.google_created_at = drive_file.created_at
     document.google_modified_at = drive_file.modified_at
     document.owned_by_me = True
