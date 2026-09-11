@@ -38,4 +38,9 @@ def embed_and_store_chunks(
     except (SQLAlchemyError, ValueError):
         session.rollback()
         raise
+    except Exception:
+        # Provider failures can be provider-specific, so keep the transaction
+        # boundary safe for any exception while preserving its original type.
+        session.rollback()
+        raise
     return tuple(chunks)
