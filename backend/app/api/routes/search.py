@@ -14,59 +14,48 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.index_config import IndexConfig
 from app.db.session import get_session
 from app.services.embeddings import EmbeddingProvider
-from app.services.hybrid_retrieval import HybridSearchResult, search_hybrid
-from app.services.keyword_retrieval import KeywordSearchResult, search_by_keyword
-from app.services.metadata_retrieval import MetadataSearchResult, search_by_metadata
-from app.services.vector_retrieval import VectorSearchResult, search_by_vector
+from app.services.hybrid_retrieval import search_hybrid
+from app.services.keyword_retrieval import search_by_keyword
+from app.services.metadata_retrieval import search_by_metadata
+from app.services.retrieval_results import NormalizedRetrievalResult, normalize_result
+from app.services.vector_retrieval import search_by_vector
 
 
-class VectorSearchResponse(BaseModel):
-    chunk_id: UUID
+class SearchResponse(BaseModel):
+    strategy: str
+    chunk_id: UUID | None
     document_id: UUID
     document_title: str
-    heading: str | None
-    content: str
-    chunk_number: int
     web_url: str | None
-    score: float
+    heading: str | None
+    content: str | None
+    chunk_number: int | None
+    score: float | None
+    vector_rank: int | None = None
+    keyword_rank: int | None = None
+    document_type: str | None = None
+    google_created_at: datetime | None = None
+    google_modified_at: datetime | None = None
+    parent_folder_ids: list[str] = []
 
 
 search_router = APIRouter(prefix="/search")
 
 
-def _search_response(result: VectorSearchResult) -> VectorSearchResponse:
-    return VectorSearchResponse.model_validate(result, from_attributes=True)
-
-
-def _keyword_response(result: KeywordSearchResult) -> VectorSearchResponse:
-    return VectorSearchResponse.model_validate(result, from_attributes=True)
-
-
-class HybridSearchResponse(VectorSearchResponse):
-    vector_rank: int | None
-    keyword_rank: int | None
-
-
-def _hybrid_response(result: HybridSearchResult) -> HybridSearchResponse:
-    return HybridSearchResponse.model_validate(result, from_attributes=True)
-
-
-class MetadataSearchResponse(BaseModel):
-    document_id: UUID
-    title: str
-    document_type: str | None
-    web_url: str | None
-    google_created_at: datetime | None
-    google_modified_at: datetime | None
-    parent_folder_ids: list[str]
-
-
-def _metadata_response(result: MetadataSearchResult) -> MetadataSearchResponse:
-    return MetadataSearchResponse(
+def _response(result: NormalizedRetrievalResult) -> SearchResponse:
+    return SearchResponse(
+        strategy=result.strategy,
+        chunk_id=result.chunk_id,
         document_id=result.document_id,
-        title=result.title,
-        document_type=result.document_type,
+        document_title=result.document_title,
         web_url=result.web_url,
+        heading=result.heading,
+        content=result.content,
+        chunk_number=result.chunk_number,
+        score=result.score,
+        vector_rank=result.vector_rank,
+        keyword_rank=result.keyword_rank,
+        document_type=result.document_type,
         google_created_at=result.google_created_at,
         google_modified_at=result.google_modified_at,
         parent_folder_ids=list(result.parent_folder_ids),
@@ -75,7 +64,7 @@ def _metadata_response(result: MetadataSearchResult) -> MetadataSearchResponse:
 
 @search_router.get(
     "/vector",
-    response_model=list[VectorSearchResponse],
+    response_model=list[SearchResponse],
     summary="Search indexed documents by vector similarity",
 )
 def vector_search(
@@ -85,7 +74,7 @@ def vector_search(
     index_config_id: UUID,
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
-) -> list[VectorSearchResponse]:
+) -> list[SearchResponse]:
     index_config = session.scalar(select(IndexConfig).where(IndexConfig.id == index_config_id))
     if index_config is None:
         raise HTTPException(status_code=404, detail="Index configuration was not found")
@@ -104,12 +93,12 @@ def vector_search(
         raise HTTPException(
             status_code=503, detail="Vector search is temporarily unavailable"
         ) from error
-    return [_search_response(result) for result in results]
+    return [_response(normalize_result(result, "vector")) for result in results]
 
 
 @search_router.get(
     "/keyword",
-    response_model=list[VectorSearchResponse],
+    response_model=list[SearchResponse],
     summary="Search indexed documents by keyword",
 )
 def keyword_search(
@@ -118,7 +107,7 @@ def keyword_search(
     index_config_id: UUID,
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
-) -> list[VectorSearchResponse]:
+) -> list[SearchResponse]:
     index_config = session.scalar(select(IndexConfig).where(IndexConfig.id == index_config_id))
     if index_config is None:
         raise HTTPException(status_code=404, detail="Index configuration was not found")
@@ -136,12 +125,12 @@ def keyword_search(
         raise HTTPException(
             status_code=503, detail="Keyword search is temporarily unavailable"
         ) from error
-    return [_keyword_response(result) for result in results]
+    return [_response(normalize_result(result, "keyword")) for result in results]
 
 
 @search_router.get(
     "/hybrid",
-    response_model=list[HybridSearchResponse],
+    response_model=list[SearchResponse],
     summary="Search indexed documents with hybrid retrieval",
 )
 def hybrid_search(
@@ -151,7 +140,7 @@ def hybrid_search(
     index_config_id: UUID,
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
-) -> list[HybridSearchResponse]:
+) -> list[SearchResponse]:
     index_config = session.scalar(select(IndexConfig).where(IndexConfig.id == index_config_id))
     if index_config is None:
         raise HTTPException(status_code=404, detail="Index configuration was not found")
@@ -170,12 +159,12 @@ def hybrid_search(
         raise HTTPException(
             status_code=503, detail="Hybrid search is temporarily unavailable"
         ) from error
-    return [_hybrid_response(result) for result in results]
+    return [_response(normalize_result(result, "hybrid")) for result in results]
 
 
 @search_router.get(
     "/metadata",
-    response_model=list[MetadataSearchResponse],
+    response_model=list[SearchResponse],
     summary="Search indexed documents by metadata",
 )
 def metadata_search(
@@ -189,7 +178,7 @@ def metadata_search(
     sort_by: str = Query(default="modified_at"),
     descending: bool = True,
     limit: int = Query(default=10, ge=1, le=100),
-) -> list[MetadataSearchResponse]:
+) -> list[SearchResponse]:
     try:
         results = search_by_metadata(
             session,
@@ -209,4 +198,4 @@ def metadata_search(
         raise HTTPException(
             status_code=503, detail="Metadata search is temporarily unavailable"
         ) from error
-    return [_metadata_response(result) for result in results]
+    return [_response(normalize_result(result, "metadata")) for result in results]
