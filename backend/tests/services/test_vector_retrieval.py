@@ -2,6 +2,7 @@ from typing import cast
 from uuid import UUID
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
@@ -44,6 +45,16 @@ class SessionStub:
 
     def rollback(self) -> None:
         self.rollbacks += 1
+
+
+class FailingSession(SessionStub):
+    def execute(self, _statement: object) -> Result:
+        raise SQLAlchemyError("database unavailable")
+
+
+class FailingProvider(Provider):
+    def embed(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
+        raise TimeoutError("embedding provider unavailable")
 
 
 def config() -> IndexConfig:
@@ -112,3 +123,34 @@ def test_search_by_vector_returns_empty_when_no_chunks_match() -> None:
     )
 
     assert results == ()
+
+
+def test_search_by_vector_propagates_provider_failure_without_database_work() -> None:
+    session = SessionStub([])
+
+    with pytest.raises(TimeoutError, match="embedding provider unavailable"):
+        search_by_vector(
+            cast(Session, session),
+            UUID(int=2),
+            "question",
+            config(),
+            cast(EmbeddingProvider, FailingProvider()),
+        )
+
+    assert session.executed is False
+    assert session.rollbacks == 0
+
+
+def test_search_by_vector_rolls_back_on_database_failure() -> None:
+    session = FailingSession([])
+
+    with pytest.raises(SQLAlchemyError, match="database unavailable"):
+        search_by_vector(
+            cast(Session, session),
+            UUID(int=2),
+            "question",
+            config(),
+            cast(EmbeddingProvider, Provider()),
+        )
+
+    assert session.rollbacks == 1
