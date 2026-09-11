@@ -167,3 +167,45 @@ def test_index_document_marks_index_failed_when_embedding_fails(
 
     assert document_index.status == "failed"
     assert session.commits == 2
+
+
+def test_index_document_can_retry_a_failed_index_without_recreating_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = FakeSession()
+    chunk = Chunk(content="one two")
+    document_index = _index((chunk,))
+    embed_attempts = 0
+
+    monkeypatch.setattr(
+        indexing,
+        "persist_document_chunks",
+        lambda *args: (document_index, (chunk,)),
+    )
+
+    def retryable_embed(*args: object) -> tuple[Chunk, ...]:
+        nonlocal embed_attempts
+        embed_attempts += 1
+        if embed_attempts == 1:
+            raise TimeoutError("provider timed out")
+        chunk.embedding = [1.0, 2.0]
+        return (chunk,)
+
+    monkeypatch.setattr(indexing, "embed_and_store_chunks", retryable_embed)
+    arguments = (
+        cast(Session, session),
+        _document(),
+        "one two",
+        "hash",
+        _config(),
+        FakeChunker(),
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+    with pytest.raises(TimeoutError):
+        indexing.index_document(*arguments)
+    result_index, result_chunks = indexing.index_document(*arguments)
+
+    assert embed_attempts == 2
+    assert result_index.status == "ready"
+    assert result_chunks == (chunk,)

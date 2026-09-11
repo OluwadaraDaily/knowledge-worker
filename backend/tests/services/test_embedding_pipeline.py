@@ -69,6 +69,17 @@ def test_embed_and_store_chunks_batches_and_assigns_vectors() -> None:
     assert session.commits == 1
 
 
+def test_embed_and_store_chunks_rejects_nonpositive_batch_size() -> None:
+    with pytest.raises(ValueError, match="batch_size"):
+        embed_and_store_chunks(
+            cast(Session, FakeSession()),
+            (Chunk(content="one"),),
+            _config(),
+            cast(EmbeddingProvider, FakeProvider()),
+            batch_size=0,
+        )
+
+
 def test_embed_and_store_chunks_rolls_back_on_provider_count_mismatch() -> None:
     provider = FakeProvider(invalid_count=True)
     session = FakeSession()
