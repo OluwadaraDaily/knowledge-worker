@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import JSON, CheckConstraint, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -29,4 +30,5 @@ class Chunk(Base):
     token_count: Mapped[int | None] = mapped_column(Integer)
     chunk_metadata: Mapped[dict[str, object] | None] = mapped_column("metadata", JSON)
     embedding: Mapped[list[float] | None] = mapped_column(Vector())
+    search_vector: Mapped[object | None] = mapped_column(TSVECTOR)
     created_at: Mapped[datetime] = created_at_column()

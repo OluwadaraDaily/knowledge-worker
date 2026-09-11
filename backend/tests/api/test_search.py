@@ -38,3 +38,19 @@ def test_vector_search_requires_google_connection() -> None:
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Google account is not connected"}
+
+
+def test_keyword_search_requires_google_connection() -> None:
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: object()
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/v1/search/keyword",
+                params={"query": "test", "index_config_id": str(uuid4())},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Google account is not connected"}
