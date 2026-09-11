@@ -53,6 +53,9 @@ The backend API is served at <http://127.0.0.1:8000>, with its API information
 endpoint at <http://127.0.0.1:8000/api/v1/>. The frontend development server
 uses Vite's default port.
 
-Docker Compose and database migrations are reserved for the F-003 and F-004
-implementation stages. Their root commands are present so the command surface
-does not change as those stages are added.
+The repository currently includes the Google Drive/Docs ingestion flow,
+canonical document storage, deterministic classification, configurable
+chunking, and persistence of metadata-rich document indexes. Embedding
+generation and vector persistence are the current indexing work in progress;
+retrieval and chat are not implemented yet. Start PostgreSQL with Docker
+Compose and apply the Alembic migrations before running database-backed flows.
