@@ -40,6 +40,18 @@ class AnswerCitation:
 
     claim: str
     source_ids: tuple[UUID, ...]
+    sources: tuple["AnswerSource", ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerSource:
+    """Structured source metadata exposed alongside a grounded answer."""
+
+    source_id: UUID
+    document_id: UUID
+    document_title: str
+    section: str | None
+    web_url: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +61,7 @@ class GroundedAnswer:
     status: Literal["answered", "insufficient_evidence"]
     answer: str
     citations: tuple[AnswerCitation, ...]
+    sources: tuple[AnswerSource, ...] = ()
 
 
 class GroundedAnswerGenerator(Protocol):

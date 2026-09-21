@@ -9,7 +9,7 @@ Services are grouped by the application domain they own:
 | `ingestion/` | Normalize fetched Google Docs, classify them, and persist canonical content. |
 | `indexing/` | Configure indexes, chunk canonical text, create embeddings, and persist document indexes. |
 | `retrieval/` | Vector/keyword/hybrid/metadata search, shared result normalization, and query routing. |
-| `generation/` | LLM-provider and grounded-answer contracts; generation behavior is implemented in later steps. |
+| `generation/` | Provider-neutral grounded prompts, citation validation, structured sources, and insufficient-evidence handling. |
 
 The main data flow is:
 
