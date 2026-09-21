@@ -1,0 +1,214 @@
+import json
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.dependencies.embeddings import get_optional_embedding_provider
+from app.api.dependencies.generation import get_llm_provider
+from app.api.dependencies.google import get_optional_google_connection
+from app.api.routes import chat as chat_module
+from app.db.models.google_connection import GoogleConnection
+from app.db.models.index_config import IndexConfig
+from app.db.session import get_session
+from app.main import create_app
+from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
+
+
+class ChatSession:
+    def __init__(self, index_config: IndexConfig) -> None:
+        self.index_config = index_config
+
+    def scalar(self, _statement: object) -> IndexConfig:
+        return self.index_config
+
+
+class EmbeddingProvider:
+    model = "test-model"
+    dimensions = 2
+
+    def embed(self, _texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
+        return ((1.0, 0.0),)
+
+
+class LLMProvider:
+    model = "test-llm"
+
+    def __init__(self, response: str) -> None:
+        self.response = response
+
+    def complete(self, _messages: object) -> str:
+        return self.response
+
+
+def _connection() -> GoogleConnection:
+    return GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+
+
+def _config() -> IndexConfig:
+    return IndexConfig(
+        id=uuid4(),
+        name="test",
+        chunking_strategy="fixed_tokens",
+        embedding_model="test-model",
+        embedding_dimensions=2,
+    )
+
+
+def _app(
+    config: IndexConfig,
+    connection: GoogleConnection,
+    llm_response: str,
+) -> FastAPI:
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: ChatSession(config)
+    app.dependency_overrides[get_optional_google_connection] = lambda: connection
+    app.dependency_overrides[get_optional_embedding_provider] = EmbeddingProvider
+    app.dependency_overrides[get_llm_provider] = lambda: LLMProvider(llm_response)
+    return app
+
+
+def _result(chunk_id: UUID, document_id: UUID) -> NormalizedRetrievalResult:
+    return NormalizedRetrievalResult(
+        strategy="hybrid",
+        chunk_id=chunk_id,
+        document_id=document_id,
+        document_title="Research",
+        web_url="https://docs.google.com/document/d/example",
+        heading="Findings",
+        content="The study found a measurable improvement.",
+        chunk_number=0,
+        score=0.5,
+        vector_rank=1,
+        keyword_rank=1,
+    )
+
+
+def test_chat_returns_grounded_answer_with_retrieval_and_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    connection = _connection()
+    chunk_id, document_id = uuid4(), uuid4()
+    result = _result(chunk_id, document_id)
+    response = json.dumps(
+        {
+            "answer": "The study found an improvement.",
+            "citations": [
+                {"claim": "The study found an improvement.", "source_ids": [str(chunk_id)]}
+            ],
+        }
+    )
+    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
+    app = _app(config, connection, response)
+    try:
+        with TestClient(app) as client:
+            result_response = client.post(
+                "/api/v1/chat",
+                json={"question": "What did the study find?", "index_config_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result_response.status_code == 200
+    payload = result_response.json()
+    assert payload["status"] == "answered"
+    assert payload["strategy"] == "hybrid"
+    assert payload["retrieval"][0]["chunk_id"] == str(chunk_id)
+    assert payload["citations"][0]["sources"][0]["document_id"] == str(document_id)
+
+
+def test_chat_returns_insufficient_evidence_without_retrieval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    connection = _connection()
+    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: ())
+    app = _app(config, connection, json.dumps({"answer": "", "citations": []}))
+    try:
+        with TestClient(app) as client:
+            result_response = client.post(
+                "/api/v1/chat",
+                json={"question": "What is missing?", "index_config_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result_response.status_code == 200
+    assert result_response.json()["status"] == "insufficient_evidence"
+    assert result_response.json()["citations"] == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"question": "   ", "index_config_id": str(uuid4())},
+        {"question": "valid", "index_config_id": str(uuid4()), "top_k": 0},
+        {"question": "valid", "index_config_id": str(uuid4()), "top_k": 101},
+    ],
+)
+def test_chat_validates_question_and_top_k(payload: dict[str, object]) -> None:
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: object()
+    app.dependency_overrides[get_optional_google_connection] = lambda: object()
+    app.dependency_overrides[get_optional_embedding_provider] = lambda: None
+    app.dependency_overrides[get_llm_provider] = lambda: LLMProvider("{}")
+    try:
+        with TestClient(app) as client:
+            result_response = client.post("/api/v1/chat", json=payload)
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result_response.status_code == 422
+
+
+def test_chat_reports_missing_index_configuration() -> None:
+    connection = _connection()
+    app = _app(_config(), connection, json.dumps({"answer": "answer", "citations": []}))
+    app.dependency_overrides[get_session] = lambda: type(
+        "MissingConfigSession", (), {"scalar": lambda _self, _statement: None}
+    )()
+    missing_id = uuid4()
+    try:
+        with TestClient(app) as client:
+            result_response = client.post(
+                "/api/v1/chat",
+                json={"question": "Question", "index_config_id": str(missing_id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result_response.status_code == 404
+    assert result_response.json() == {"detail": "Index configuration was not found"}
+
+
+def test_chat_hides_retrieval_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _config()
+    connection = _connection()
+    monkeypatch.setattr(
+        chat_module,
+        "search_hybrid",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("provider response contains a secret")
+        ),
+    )
+    app = _app(config, connection, json.dumps({"answer": "answer", "citations": []}))
+    try:
+        with TestClient(app) as client:
+            result_response = client.post(
+                "/api/v1/chat",
+                json={"question": "Question", "index_config_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result_response.status_code == 503
+    assert result_response.json() == {"detail": "Chat service is temporarily unavailable"}
+    assert "provider response contains a secret" not in result_response.text

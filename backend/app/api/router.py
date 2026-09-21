@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from app.api.routes.chat import chat_router
 from app.api.routes.google_auth import google_auth_router
 from app.api.routes.google_drive import google_drive_router
 from app.api.routes.search import search_router
@@ -18,6 +19,7 @@ class HealthStatus(BaseModel):
 api_router = APIRouter()
 api_router.include_router(google_auth_router)
 api_router.include_router(google_drive_router)
+api_router.include_router(chat_router)
 api_router.include_router(search_router)
 
 
