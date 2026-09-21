@@ -6,9 +6,9 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.db.models.index_config import IndexConfig
-from app.services.embeddings import EmbeddingProvider
-from app.services.keyword_retrieval import search_by_keyword
-from app.services.vector_retrieval import search_by_vector
+from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.retrieval.keyword_retrieval import search_by_keyword
+from app.services.retrieval.vector_retrieval import search_by_vector
 
 
 class RetrievalCandidate(Protocol):

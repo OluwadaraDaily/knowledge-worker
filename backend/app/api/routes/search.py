@@ -13,12 +13,12 @@ from app.api.dependencies.google import require_google_connection
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.index_config import IndexConfig
 from app.db.session import get_session
-from app.services.embeddings import EmbeddingProvider
-from app.services.hybrid_retrieval import search_hybrid
-from app.services.keyword_retrieval import search_by_keyword
-from app.services.metadata_retrieval import search_by_metadata
-from app.services.retrieval_results import NormalizedRetrievalResult, normalize_result
-from app.services.vector_retrieval import search_by_vector
+from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.retrieval.hybrid_retrieval import search_hybrid
+from app.services.retrieval.keyword_retrieval import search_by_keyword
+from app.services.retrieval.metadata_retrieval import search_by_metadata
+from app.services.retrieval.retrieval_results import NormalizedRetrievalResult, normalize_result
+from app.services.retrieval.vector_retrieval import search_by_vector
 
 
 class SearchResponse(BaseModel):

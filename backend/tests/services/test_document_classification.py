@@ -1,6 +1,6 @@
 from datetime import UTC
 
-from app.services.document_classification import DeterministicDocumentClassifier
+from app.services.ingestion.document_classification import DeterministicDocumentClassifier
 
 
 def test_deterministic_classifier_uses_title_and_folder_names() -> None:

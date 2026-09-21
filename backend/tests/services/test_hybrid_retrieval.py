@@ -5,10 +5,10 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.db.models.index_config import IndexConfig
-from app.services.embeddings import EmbeddingProvider
-from app.services.hybrid_retrieval import search_hybrid
-from app.services.keyword_retrieval import KeywordSearchResult
-from app.services.vector_retrieval import VectorSearchResult
+from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.retrieval.hybrid_retrieval import search_hybrid
+from app.services.retrieval.keyword_retrieval import KeywordSearchResult
+from app.services.retrieval.vector_retrieval import VectorSearchResult
 
 
 class SessionStub:
@@ -60,11 +60,11 @@ def test_search_hybrid_fuses_and_deduplicates_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.services.hybrid_retrieval.search_by_vector",
+        "app.services.retrieval.hybrid_retrieval.search_by_vector",
         lambda *args, **kwargs: (vector_result(1), vector_result(2)),
     )
     monkeypatch.setattr(
-        "app.services.hybrid_retrieval.search_by_keyword",
+        "app.services.retrieval.hybrid_retrieval.search_by_keyword",
         lambda *args, **kwargs: (keyword_result(2), keyword_result(3)),
     )
 

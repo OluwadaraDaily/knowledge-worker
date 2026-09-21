@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from app.services.keyword_retrieval import KeywordSearchResult
-from app.services.metadata_retrieval import MetadataSearchResult
-from app.services.retrieval_results import normalize_result
+from app.services.retrieval.keyword_retrieval import KeywordSearchResult
+from app.services.retrieval.metadata_retrieval import MetadataSearchResult
+from app.services.retrieval.retrieval_results import normalize_result
 
 
 def test_normalize_chunk_result_preserves_search_fields() -> None:

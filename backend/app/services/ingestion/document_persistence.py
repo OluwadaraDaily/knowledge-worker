@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.models.document import Document
 from app.db.models.document_content import DocumentContent
 from app.integrations.google.interfaces import GoogleDriveFile
-from app.services.document_classification import DocumentClassification
+from app.services.ingestion.document_classification import DocumentClassification
 
 
 def persist_document_and_content(

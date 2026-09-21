@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.user import User
-from app.services.credentials import (
+from app.services.auth.credentials import (
     CredentialEncryptionError,
     GoogleCredentialError,
     decrypt_credential,
@@ -18,7 +18,7 @@ from app.services.credentials import (
     persist_google_credentials,
     refresh_google_access_token,
 )
-from app.services.oauth import OAuthExchangeError
+from app.services.auth.oauth import OAuthExchangeError
 
 
 class FakeSession:
@@ -72,7 +72,7 @@ def test_persist_google_credentials_encrypts_tokens(monkeypatch: pytest.MonkeyPa
     settings = Settings(token_encryption_key=Fernet.generate_key().decode())
     session = FakeSession([None, None])
     monkeypatch.setattr(
-        "app.services.credentials._google_user_info",
+        "app.services.auth.credentials._google_user_info",
         lambda access_token, settings: {
             "sub": "google-id",
             "email": "user@example.com",
@@ -128,7 +128,7 @@ def test_refresh_updates_access_token_and_preserves_refresh_token(
         scopes=["openid"],
     )
     monkeypatch.setattr(
-        "app.services.credentials.GoogleOAuthClient.refresh_access_token",
+        "app.services.auth.credentials.GoogleOAuthClient.refresh_access_token",
         lambda _client, refresh_token: {
             "access_token": "new-access",
             "expires_in": 3600,
@@ -154,7 +154,7 @@ def test_valid_access_token_is_not_refreshed(monkeypatch: pytest.MonkeyPatch) ->
         scopes=[],
     )
     monkeypatch.setattr(
-        "app.services.credentials.refresh_google_access_token",
+        "app.services.auth.credentials.refresh_google_access_token",
         lambda *_args: pytest.fail("refresh should not be called"),
     )
 
@@ -174,7 +174,7 @@ def test_refresh_failure_is_wrapped_without_committing(monkeypatch: pytest.Monke
         scopes=[],
     )
     monkeypatch.setattr(
-        "app.services.credentials.GoogleOAuthClient.refresh_access_token",
+        "app.services.auth.credentials.GoogleOAuthClient.refresh_access_token",
         lambda *_args: (_ for _ in ()).throw(OAuthExchangeError("revoked")),
     )
 

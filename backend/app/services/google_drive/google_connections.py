@@ -21,7 +21,7 @@ from app.integrations.google.interfaces import (
     GoogleDriveFolderPage,
     GoogleDriveVerifier,
 )
-from app.services.credentials import get_valid_google_access_token, refresh_google_access_token
+from app.services.auth.credentials import get_valid_google_access_token, refresh_google_access_token
 
 
 @dataclass(frozen=True, slots=True)

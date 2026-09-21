@@ -15,8 +15,8 @@ from app.integrations.google.interfaces import (
     GoogleDriveFolderPage,
     GoogleDriveVerifier,
 )
-from app.services import google_connections as google_connections_module
-from app.services.credentials import GoogleCredentialError
+from app.services.auth.credentials import GoogleCredentialError
+from app.services.google_drive import google_connections as google_connections_module
 
 
 class FakeSession:

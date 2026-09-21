@@ -9,7 +9,7 @@ from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.document_index import DocumentIndex
 from app.db.models.index_config import IndexConfig
-from app.services.embeddings import EmbeddingProvider
+from app.services.indexing.embeddings import EmbeddingProvider
 
 
 @dataclass(frozen=True, slots=True)

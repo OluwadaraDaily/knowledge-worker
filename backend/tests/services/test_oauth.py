@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.db.models.oauth_state import OAuthState
 from app.db.session import get_session
 from app.main import create_app
-from app.services.oauth import consume_oauth_state, create_oauth_authorization_url
+from app.services.auth.oauth import consume_oauth_state, create_oauth_authorization_url
 
 
 class FakeSession:

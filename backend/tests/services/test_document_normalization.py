@@ -1,5 +1,5 @@
 from app.integrations.google.interfaces import GoogleDocsDocument
-from app.services.document_normalization import normalize_google_document
+from app.services.ingestion.document_normalization import normalize_google_document
 
 
 def test_normalize_google_document_preserves_headings_paragraphs_lists_and_sections() -> None:

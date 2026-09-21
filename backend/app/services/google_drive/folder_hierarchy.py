@@ -10,7 +10,7 @@ from app.integrations.google.interfaces import (
     GoogleDriveFolder,
     GoogleDriveFolderLister,
 )
-from app.services.google_connections import list_all_google_drive_folders
+from app.services.google_drive.google_connections import list_all_google_drive_folders
 
 
 @dataclass(frozen=True, slots=True)

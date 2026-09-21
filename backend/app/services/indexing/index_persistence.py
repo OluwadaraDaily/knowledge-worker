@@ -8,7 +8,7 @@ from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.document_index import DocumentIndex
 from app.db.models.index_config import IndexConfig
-from app.services.chunking import DocumentChunk
+from app.services.indexing.chunking import DocumentChunk
 
 
 def persist_document_chunks(

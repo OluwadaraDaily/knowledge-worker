@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models.document import Document
-from app.services.metadata_retrieval import search_by_metadata
+from app.services.retrieval.metadata_retrieval import search_by_metadata
 
 
 class ScalarResult:

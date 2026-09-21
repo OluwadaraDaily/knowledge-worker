@@ -12,7 +12,7 @@ from app.db.session import get_session
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveFolder, GoogleDriveFolderPage
 from app.main import create_app
-from app.services.folder_hierarchy import GoogleFolderNode
+from app.services.google_drive.folder_hierarchy import GoogleFolderNode
 
 
 class ConnectionSession:

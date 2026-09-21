@@ -2,7 +2,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app.integrations.google.client import GoogleApiError
-from app.services.credentials import GoogleCredentialError
+from app.services.auth.credentials import GoogleCredentialError
 
 
 def google_api_error_response(error: GoogleApiError) -> JSONResponse:

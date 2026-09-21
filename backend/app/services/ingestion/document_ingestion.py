@@ -8,13 +8,13 @@ from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDocsDocumentFetcher, GoogleDriveFile
-from app.services.document_classification import (
+from app.services.google_drive.google_connections import fetch_google_document
+from app.services.ingestion.document_classification import (
     DeterministicDocumentClassifier,
     DocumentClassifier,
 )
-from app.services.document_normalization import normalize_google_document
-from app.services.document_persistence import persist_document_and_content
-from app.services.google_connections import fetch_google_document
+from app.services.ingestion.document_normalization import normalize_google_document
+from app.services.ingestion.document_persistence import persist_document_and_content
 
 IngestionStatus = Literal["succeeded", "failed"]
 

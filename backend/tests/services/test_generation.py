@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from app.services.generation import (
+from app.services.generation.contracts import (
     AnswerCitation,
     GroundedAnswer,
     GroundedAnswerGenerator,

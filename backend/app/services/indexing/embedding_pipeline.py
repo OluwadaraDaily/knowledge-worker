@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
 from app.db.models.index_config import IndexConfig
-from app.services.embeddings import EmbeddingProvider
+from app.services.indexing.embeddings import EmbeddingProvider
 
 
 def embed_and_store_chunks(

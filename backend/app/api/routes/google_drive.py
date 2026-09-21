@@ -10,15 +10,18 @@ from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.session import get_session
-from app.services.document_discovery import discover_selected_google_docs
-from app.services.folder_hierarchy import GoogleFolderNode, list_google_folder_hierarchy
-from app.services.folder_selection import (
+from app.services.google_drive.document_discovery import discover_selected_google_docs
+from app.services.google_drive.folder_hierarchy import (
+    GoogleFolderNode,
+    list_google_folder_hierarchy,
+)
+from app.services.google_drive.folder_selection import (
     FolderSelectionValidationError,
     list_selected_folders,
     replace_selected_folders,
     validate_selected_folders,
 )
-from app.services.google_connections import (
+from app.services.google_drive.google_connections import (
     list_all_google_drive_folders,
     list_google_drive_folders,
 )

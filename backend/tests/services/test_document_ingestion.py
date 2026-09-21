@@ -8,8 +8,8 @@ from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDocsDocument, GoogleDriveFile
-from app.services import document_ingestion as ingestion
-from app.services.document_classification import DocumentClassification
+from app.services.ingestion import document_ingestion as ingestion
+from app.services.ingestion.document_classification import DocumentClassification
 
 
 def _drive_file() -> GoogleDriveFile:

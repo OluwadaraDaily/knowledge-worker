@@ -5,7 +5,7 @@ from app.api.errors.google import google_api_error_handler, google_credential_er
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.integrations.google.client import GoogleApiError
-from app.services.credentials import GoogleCredentialError
+from app.services.auth.credentials import GoogleCredentialError
 
 
 def create_app() -> FastAPI:

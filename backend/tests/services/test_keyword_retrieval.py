@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.index_config import IndexConfig
-from app.services.keyword_retrieval import search_by_keyword
+from app.services.retrieval.keyword_retrieval import search_by_keyword
 
 
 class Result:

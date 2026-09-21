@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.index_configurations import (
+from app.services.indexing.index_configurations import (
     IndexConfigurationError,
     validate_index_configuration,
 )

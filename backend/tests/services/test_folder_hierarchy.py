@@ -2,7 +2,10 @@ import pytest
 
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveFolder
-from app.services.folder_hierarchy import GoogleFolderNode, build_google_folder_hierarchy
+from app.services.google_drive.folder_hierarchy import (
+    GoogleFolderNode,
+    build_google_folder_hierarchy,
+)
 
 
 def test_build_google_folder_hierarchy_handles_nested_and_orphaned_folders() -> None:

@@ -1,0 +1,21 @@
+# Service groups
+
+Services are grouped by the application domain they own:
+
+| Package | Responsibility |
+| --- | --- |
+| `auth/` | OAuth state/exchange and Google credential storage/refresh. |
+| `google_drive/` | Authenticated Drive/Docs access, discovery, and folder selection/hierarchy. |
+| `ingestion/` | Normalize fetched Google Docs, classify them, and persist canonical content. |
+| `indexing/` | Configure indexes, chunk canonical text, create embeddings, and persist document indexes. |
+| `retrieval/` | Vector/keyword/hybrid/metadata search, shared result normalization, and query routing. |
+| `generation/` | LLM-provider and grounded-answer contracts; generation behavior is implemented in later steps. |
+
+The main data flow is:
+
+```text
+auth + google_drive -> ingestion -> indexing -> retrieval -> generation
+```
+
+Keep cross-package imports pointed toward the owning domain rather than adding
+new modules to this package root.

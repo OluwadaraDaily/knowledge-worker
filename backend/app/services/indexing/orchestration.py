@@ -6,10 +6,10 @@ from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.document_index import DocumentIndex
 from app.db.models.index_config import IndexConfig
-from app.services.chunking import Chunker
-from app.services.embedding_pipeline import embed_and_store_chunks
-from app.services.embeddings import EmbeddingProvider
-from app.services.index_persistence import persist_document_chunks
+from app.services.indexing.chunking import Chunker
+from app.services.indexing.embedding_pipeline import embed_and_store_chunks
+from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.indexing.index_persistence import persist_document_chunks
 
 
 def index_document(

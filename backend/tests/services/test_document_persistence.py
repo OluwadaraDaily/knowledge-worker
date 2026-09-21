@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db.models.document import Document
 from app.db.models.document_content import DocumentContent
 from app.integrations.google.interfaces import GoogleDriveFile
-from app.services.document_persistence import persist_document_and_content
+from app.services.ingestion.document_persistence import persist_document_and_content
 
 
 class FakeSession:

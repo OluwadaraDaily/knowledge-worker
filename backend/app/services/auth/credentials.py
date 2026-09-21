@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.user import User
-from app.services.oauth import GoogleOAuthClient, OAuthExchangeError
+from app.services.auth.oauth import GoogleOAuthClient, OAuthExchangeError
 
 
 class CredentialEncryptionError(ValueError):

@@ -13,16 +13,16 @@ from app.api.dependencies.google import (
 from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
-from app.services.credentials import GoogleCredentialError, persist_google_credentials
-from app.services.google_connections import (
-    disconnect_google_connection,
-    verify_google_drive_connection,
-)
-from app.services.oauth import (
+from app.services.auth.credentials import GoogleCredentialError, persist_google_credentials
+from app.services.auth.oauth import (
     OAuthExchangeError,
     consume_oauth_state,
     create_oauth_authorization_url,
     exchange_authorization_code,
+)
+from app.services.google_drive.google_connections import (
+    disconnect_google_connection,
+    verify_google_drive_connection,
 )
 
 

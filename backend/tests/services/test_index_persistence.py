@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 from app.db.models.document import Document
 from app.db.models.document_index import DocumentIndex
 from app.db.models.index_config import IndexConfig
-from app.services.chunking import DocumentChunk
-from app.services.index_persistence import persist_document_chunks
+from app.services.indexing.chunking import DocumentChunk
+from app.services.indexing.index_persistence import persist_document_chunks
 
 
 class FakeSession:

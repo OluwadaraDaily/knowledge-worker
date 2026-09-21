@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.query_routing import QueryRoute, route_query
+from app.services.retrieval.query_routing import QueryRoute, route_query
 
 
 @pytest.mark.parametrize(
