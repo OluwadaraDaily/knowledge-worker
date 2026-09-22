@@ -1,14 +1,18 @@
 from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.embeddings import get_embedding_provider
 from app.api.dependencies.google import require_google_connection
 from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
+from app.db.models.sync_run import SyncRun
 from app.db.session import get_session
 from app.services.google_drive.document_discovery import discover_selected_google_docs
 from app.services.google_drive.folder_hierarchy import (
@@ -25,6 +29,8 @@ from app.services.google_drive.google_connections import (
     list_all_google_drive_folders,
     list_google_drive_folders,
 )
+from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.synchronization.full_sync import SyncAlreadyRunningError, run_initial_sync
 
 
 class GoogleFolderResponse(BaseModel):
@@ -69,7 +75,65 @@ class GoogleDocumentResponse(BaseModel):
     web_url: str | None
 
 
+class SyncRunResponse(BaseModel):
+    id: UUID
+    status: str
+    sync_type: str
+    documents_discovered: int
+    documents_ingested: int
+    documents_indexed: int
+    documents_skipped: int
+    documents_deleted: int
+    documents_failed: int
+    started_at: datetime | None
+    completed_at: datetime | None
+    error_message: str | None
+
+
 google_drive_router = APIRouter(prefix="/drive")
+
+
+def _sync_run_response(run: object) -> SyncRunResponse:
+    return SyncRunResponse.model_validate(run, from_attributes=True)
+
+
+@google_drive_router.post(
+    "/sync",
+    response_model=SyncRunResponse,
+    status_code=201,
+    summary="Run an initial full synchronization",
+)
+def start_google_drive_sync(
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+    provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
+) -> SyncRunResponse:
+    try:
+        run = run_initial_sync(session, get_settings(), connection, provider)
+    except SyncAlreadyRunningError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return _sync_run_response(run)
+
+
+@google_drive_router.get(
+    "/sync/runs/{run_id}",
+    response_model=SyncRunResponse,
+    summary="Return synchronization progress",
+)
+def get_google_drive_sync_run(
+    run_id: UUID,
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> SyncRunResponse:
+    run = session.scalar(
+        select(SyncRun).where(
+            SyncRun.id == run_id,
+            SyncRun.user_id == connection.user_id,
+        )
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="Synchronization run was not found")
+    return _sync_run_response(run)
 
 
 @google_drive_router.get(

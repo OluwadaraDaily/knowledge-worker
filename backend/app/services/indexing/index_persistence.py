@@ -27,14 +27,14 @@ def persist_document_chunks(
         )
     )
     if document_index is not None:
-        existing = tuple(
+        existing_chunks = tuple(
             session.scalars(
                 select(Chunk)
                 .where(Chunk.document_index_id == document_index.id)
                 .order_by(Chunk.chunk_number)
             )
         )
-        return document_index, existing
+        return document_index, existing_chunks
 
     document_index = DocumentIndex(
         document_id=document.id,

@@ -1,0 +1,307 @@
+from datetime import UTC, datetime
+from typing import cast
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.db.models.document import Document
+from app.db.models.document_content import DocumentContent
+from app.db.models.google_connection import GoogleConnection
+from app.db.models.index_config import IndexConfig
+from app.db.models.indexed_folder import IndexedFolder
+from app.db.models.sync_run import SyncRun
+from app.integrations.google.interfaces import GoogleDriveFile
+from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
+from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.ingestion.document_ingestion import DocumentIngestionResult
+from app.services.synchronization import full_sync
+from app.services.synchronization.full_sync import (
+    COMPLETED,
+    FAILED,
+    PARTIALLY_FAILED,
+    SyncAlreadyRunningError,
+    _new_run,
+    run_initial_sync,
+)
+
+
+class FakeSession:
+    def __init__(self, scalar_values: list[object]) -> None:
+        self.scalar_values = scalar_values
+        self.commits = 0
+        self.rollbacks = 0
+
+    def scalar(self, _statement: object) -> object:
+        return self.scalar_values.pop(0)
+
+    def add(self, _value: object) -> None:
+        pass
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+class FakeProvider:
+    model = "test-model"
+    dimensions = 2
+
+
+def _connection() -> GoogleConnection:
+    return GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="account",
+        email="user@example.com",
+        scopes=[],
+    )
+
+
+def _file(document_id: str, modified_at: datetime | None = None) -> GoogleDriveFile:
+    return GoogleDriveFile(
+        id=document_id,
+        name=document_id,
+        mime_type="application/vnd.google-apps.document",
+        parents=("folder",),
+        created_at=None,
+        modified_at=modified_at,
+        web_url=f"https://docs.google.com/document/d/{document_id}/edit",
+    )
+
+
+def _config() -> IndexConfig:
+    return IndexConfig(
+        id=UUID(int=10),
+        name="fixed-500-50",
+        chunking_strategy="fixed_tokens",
+        chunk_size=500,
+        chunk_overlap=50,
+        embedding_model="test-model",
+        embedding_dimensions=2,
+    )
+
+
+def test_new_sync_run_serializes_start_and_rejects_an_active_run() -> None:
+    active_run = SyncRun(
+        user_id=uuid4(),
+        status="running",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+    session = FakeSession([object(), active_run])
+
+    with pytest.raises(SyncAlreadyRunningError, match="already in progress"):
+        _new_run(cast(Session, session), uuid4())
+
+    assert session.commits == 0
+
+
+def test_initial_sync_tracks_document_progress_and_partial_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    first = _file("doc-1")
+    second = _file("doc-2")
+    document = Document(
+        id=UUID(int=20),
+        user_id=connection.user_id,
+        google_file_id="doc-1",
+        indexed_at=datetime.now(UTC),
+        content_hash="hash-1",
+    )
+    content = DocumentContent(
+        document_id=document.id,
+        content="one two",
+        content_hash="hash-1",
+        extracted_at=datetime.now(UTC),
+    )
+    session = FakeSession([document, content])
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+
+    monkeypatch.setattr(full_sync, "_new_run", lambda _session, _user_id: run)
+    monkeypatch.setattr(
+        full_sync,
+        "list_selected_folders",
+        lambda *_args: [IndexedFolder(google_folder_id="folder", name="Folder", enabled=True)],
+    )
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult((first, second), complete=True),
+    )
+    monkeypatch.setattr(full_sync, "get_active_index_configuration", lambda _session: _config())
+    monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
+    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
+    monkeypatch.setattr(
+        full_sync,
+        "ingest_google_document",
+        lambda _session, _settings, _connection, drive_file, _folders: DocumentIngestionResult(
+            drive_file.id,
+            "succeeded" if drive_file.id == "doc-1" else "failed",
+            None if drive_file.id == "doc-1" else "transient",
+        ),
+    )
+    monkeypatch.setattr(full_sync, "index_document", lambda *_args: (None, ()))
+
+    result = run_initial_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+    assert result.status == PARTIALLY_FAILED
+    assert result.documents_discovered == 2
+    assert result.documents_ingested == 1
+    assert result.documents_indexed == 1
+    assert result.documents_skipped == 0
+    assert result.documents_deleted == 0
+    assert result.documents_failed == 1
+    assert result.completed_at is not None
+    assert session.commits >= 5
+
+
+def test_initial_sync_completes_empty_baseline_without_index_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    session = FakeSession([])
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+
+    monkeypatch.setattr(full_sync, "_new_run", lambda _session, _user_id: run)
+    monkeypatch.setattr(full_sync, "list_selected_folders", lambda *_args: [])
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult((), complete=True),
+    )
+
+    result = run_initial_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+    assert result.status == COMPLETED
+    assert result.documents_discovered == 0
+    assert result.documents_failed == 0
+    assert session.rollbacks == 0
+
+
+def test_initial_sync_skips_an_unchanged_ready_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    session = FakeSession([])
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+    monkeypatch.setattr(full_sync, "_new_run", lambda _session, _user_id: run)
+    monkeypatch.setattr(
+        full_sync,
+        "list_selected_folders",
+        lambda *_args: [IndexedFolder(google_folder_id="folder", name="Folder", enabled=True)],
+    )
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult((_file("doc-1"),), complete=True),
+    )
+    monkeypatch.setattr(full_sync, "get_active_index_configuration", lambda _session: _config())
+    monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
+    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: True)
+
+    result = run_initial_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+    assert result.status == COMPLETED
+    assert result.documents_skipped == 1
+    assert result.documents_ingested == 0
+    assert result.documents_indexed == 0
+
+
+def test_initial_sync_records_fatal_configuration_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    session = FakeSession([])
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+    monkeypatch.setattr(full_sync, "_new_run", lambda _session, _user_id: run)
+    monkeypatch.setattr(full_sync, "list_selected_folders", lambda *_args: [])
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult((_file("doc-1"),), complete=True),
+    )
+    monkeypatch.setattr(
+        full_sync,
+        "get_active_index_configuration",
+        lambda _session: (_ for _ in ()).throw(ValueError("configuration unavailable")),
+    )
+
+    result = run_initial_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+    assert result.status == FAILED
+    assert result.error_message == "The synchronization run could not be completed"
+    assert "configuration unavailable" not in (result.error_message or "")
