@@ -42,6 +42,26 @@ class SearchResponse(BaseModel):
 search_router = APIRouter(prefix="/search")
 
 
+class ActiveIndexConfigurationResponse(BaseModel):
+    id: UUID
+    name: str
+
+
+@search_router.get(
+    "/config/active",
+    response_model=ActiveIndexConfigurationResponse,
+    summary="Return the active index configuration",
+)
+def active_index_configuration(
+    session: Annotated[Session, Depends(get_session)],
+    _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> ActiveIndexConfigurationResponse:
+    config = session.scalar(select(IndexConfig).where(IndexConfig.is_active.is_(True)))
+    if config is None:
+        raise HTTPException(status_code=404, detail="No active index configuration is available")
+    return ActiveIndexConfigurationResponse(id=config.id, name=config.name)
+
+
 def _response(result: NormalizedRetrievalResult) -> SearchResponse:
     return SearchResponse(
         strategy=result.strategy,

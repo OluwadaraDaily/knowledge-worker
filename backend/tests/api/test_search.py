@@ -64,6 +64,21 @@ def test_vector_search_reports_unconfigured_provider() -> None:
     assert response.json() == {"detail": "Embedding provider is not configured"}
 
 
+def test_active_index_configuration_returns_id_and_name() -> None:
+    app = create_app()
+    config = _config()
+    app.dependency_overrides[get_session] = lambda: SearchSession(config)
+    app.dependency_overrides[get_optional_google_connection] = _connection
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/v1/search/config/active")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == {"id": str(config.id), "name": "test"}
+
+
 def test_vector_search_requires_google_connection() -> None:
     app = create_app()
     app.dependency_overrides[get_session] = lambda: object()

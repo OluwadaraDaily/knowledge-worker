@@ -413,6 +413,17 @@ export function FolderSelectionPage() {
                 →
               </span>
             </button>
+            {selectedFolders.length > 0 && !hasUnsavedSelection && (
+              <Link
+                className="button button-primary selection-workspace-button"
+                to="/chat"
+              >
+                <span>Open workspace</span>
+                <span className="button-arrow" aria-hidden="true">
+                  ↗
+                </span>
+              </Link>
+            )}
             <div className="selection-summary-note">
               <span className="lock-icon" aria-hidden="true" />
               <p>Only your owned Google Drive folders are shown.</p>

@@ -8,6 +8,7 @@ import {
 import { GoogleConnectionPage } from './pages/GoogleConnectionPage'
 import { FolderSelectionPage } from './pages/FolderSelectionPage'
 import { LandingPage } from './pages/LandingPage'
+import { ChatPage } from './pages/ChatPage'
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -31,10 +32,17 @@ const folderSelectionRoute = createRoute({
   component: FolderSelectionPage,
 })
 
+const chatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/chat',
+  component: ChatPage,
+})
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   connectRoute,
   folderSelectionRoute,
+  chatRoute,
 ])
 
 export function createAppRouter() {
