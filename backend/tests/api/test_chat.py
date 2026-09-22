@@ -42,6 +42,13 @@ class LLMProvider:
         return self.response
 
 
+class FailingLLMProvider:
+    model = "test-llm"
+
+    def complete(self, _messages: object) -> str:
+        raise RuntimeError("provider secret")
+
+
 def _connection() -> GoogleConnection:
     return GoogleConnection(
         id=uuid4(),
@@ -123,6 +130,9 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
     assert payload["strategy"] == "hybrid"
     assert payload["retrieval"][0]["chunk_id"] == str(chunk_id)
     assert payload["citations"][0]["sources"][0]["document_id"] == str(document_id)
+    assert payload["citations"][0]["sources"][0]["document_title"] == "Research"
+    assert payload["citations"][0]["sources"][0]["section"] == "Findings"
+    assert payload["citations"][0]["sources"][0]["web_url"] == result.web_url
 
 
 def test_chat_returns_insufficient_evidence_without_retrieval(
@@ -144,6 +154,34 @@ def test_chat_returns_insufficient_evidence_without_retrieval(
     assert result_response.status_code == 200
     assert result_response.json()["status"] == "insufficient_evidence"
     assert result_response.json()["citations"] == []
+
+
+def test_chat_returns_insufficient_evidence_when_llm_provider_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    connection = _connection()
+    chunk_id, document_id = uuid4(), uuid4()
+    result = _result(chunk_id, document_id)
+    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
+    app = _app(config, connection, json.dumps({"answer": "answer", "citations": []}))
+    app.dependency_overrides[get_llm_provider] = FailingLLMProvider
+    try:
+        with TestClient(app) as client:
+            result_response = client.post(
+                "/api/v1/chat",
+                json={"question": "What did the study find?", "index_config_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert result_response.status_code == 200
+    payload = result_response.json()
+    assert payload["status"] == "insufficient_evidence"
+    assert payload["answer"] == "I could not find enough information in your documents."
+    assert payload["citations"] == []
+    assert payload["sources"] == []
+    assert "provider secret" not in result_response.text
 
 
 @pytest.mark.parametrize(

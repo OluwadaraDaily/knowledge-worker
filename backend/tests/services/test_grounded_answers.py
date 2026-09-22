@@ -63,6 +63,40 @@ def test_grounded_answer_maps_citations_to_structured_sources() -> None:
     assert source.content in provider.messages[1].content
 
 
+def test_grounded_answer_maps_multiple_citations_and_deduplicates_sources() -> None:
+    first = context(1)
+    second = context(2)
+    provider = Provider(
+        json.dumps(
+            {
+                "answer": "The study found improvements in both measures.",
+                "citations": [
+                    {
+                        "claim": "The first measure improved.",
+                        "source_ids": [str(first.source_id)],
+                    },
+                    {
+                        "claim": "The second measure improved.",
+                        "source_ids": [str(second.source_id), str(first.source_id)],
+                    },
+                ],
+            }
+        )
+    )
+
+    result = GroundedAnswerService(provider).answer("What improved?", (first, second))
+
+    assert result.status == "answered"
+    assert [citation.source_ids for citation in result.citations] == [
+        (first.source_id,),
+        (second.source_id, first.source_id),
+    ]
+    assert [source.source_id for source in result.sources] == [
+        first.source_id,
+        second.source_id,
+    ]
+
+
 @pytest.mark.parametrize(
     "response",
     [
@@ -72,6 +106,20 @@ def test_grounded_answer_maps_citations_to_structured_sources() -> None:
             {
                 "answer": "Unsupported answer",
                 "citations": [{"claim": "Unsupported", "source_ids": [str(UUID(int=99))]}],
+            }
+        ),
+        json.dumps(
+            {
+                "answer": "Duplicated citation",
+                "citations": [
+                    {"claim": "Unsupported", "source_ids": [str(UUID(int=1)), str(UUID(int=1))]}
+                ],
+            }
+        ),
+        json.dumps(
+            {
+                "answer": "Empty citation",
+                "citations": [{"claim": "Unsupported", "source_ids": []}],
             }
         ),
     ],
@@ -88,7 +136,17 @@ def test_provider_failure_becomes_insufficient_evidence() -> None:
     result = GroundedAnswerService(Provider(error=TimeoutError())).answer("Question", (context(),))
 
     assert result.status == "insufficient_evidence"
+    assert result.answer == "I could not find enough information in your documents."
     assert result.citations == ()
+
+
+def test_provider_failure_does_not_expose_provider_error() -> None:
+    result = GroundedAnswerService(Provider(error=RuntimeError("provider secret"))).answer(
+        "Question", (context(),)
+    )
+
+    assert result.status == "insufficient_evidence"
+    assert "provider secret" not in result.answer
 
 
 def test_missing_or_blank_evidence_does_not_call_provider() -> None:
