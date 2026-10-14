@@ -2,7 +2,7 @@ from sqlalchemy.types import UserDefinedType
 
 
 class Vector(UserDefinedType[list[float]]):
-    """Unbounded pgvector type; dimensions are validated per index configuration."""
+    """Unbounded pgvector type; dimensions are validated per embedding method."""
 
     cache_ok = True
 

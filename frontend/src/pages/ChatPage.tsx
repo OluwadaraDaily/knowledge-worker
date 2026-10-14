@@ -6,7 +6,7 @@ import { AnswerView } from '../components/chat/AnswerView'
 import { LogoMark } from '../components/LogoMark'
 import type { ChatResponse } from '../components/chat/types'
 
-type ActiveConfiguration = {
+type ActiveProcessingPlan = {
   id: string
   name: string
 }
@@ -15,15 +15,15 @@ const API_BASE =
   import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api/v1'
 
 const DEFAULT_ERROR = 'The workspace could not respond. Try again.'
-const INDEX_NOT_STARTED_ERROR =
-  'Your folders are saved, but indexing has not started yet.'
+const PROCESSING_NOT_STARTED_ERROR =
+  'Your folders are saved, but document processing has not started yet.'
 
 async function readResponseError(response: Response, fallback: string) {
   if (response.status === 401) {
     return 'Reconnect Google before asking questions.'
   }
   if (response.status === 404) {
-    return INDEX_NOT_STARTED_ERROR
+    return PROCESSING_NOT_STARTED_ERROR
   }
   if (response.status === 422) {
     return 'That question could not be sent. Try a shorter question.'
@@ -34,27 +34,27 @@ async function readResponseError(response: Response, fallback: string) {
   return fallback
 }
 
-async function requestActiveConfiguration(signal?: AbortSignal) {
-  const response = await fetch(API_BASE + '/search/config/active', {
+async function requestActiveProcessingPlan(signal?: AbortSignal) {
+  const response = await fetch(API_BASE + '/search/processing-plans/active', {
     credentials: 'include',
     signal,
   })
   if (!response.ok) {
     throw new Error(
-      await readResponseError(response, 'No active index is ready.'),
+      await readResponseError(response, 'No active plan is ready.'),
     )
   }
-  return (await response.json()) as ActiveConfiguration
+  return (await response.json()) as ActiveProcessingPlan
 }
 
-async function requestAnswer(question: string, indexConfigId: string) {
+async function requestAnswer(question: string, processingPlanId: string) {
   const response = await fetch(API_BASE + '/chat', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       question,
-      index_config_id: indexConfigId,
+      processing_plan_id: processingPlanId,
       top_k: 8,
     }),
   })
@@ -65,12 +65,12 @@ async function requestAnswer(question: string, indexConfigId: string) {
 }
 
 export function ChatPage() {
-  const [configuration, setConfiguration] =
-    useState<ActiveConfiguration | null>(null)
-  const [configurationState, setConfigurationState] = useState<
+  const [processingPlan, setProcessingPlan] =
+    useState<ActiveProcessingPlan | null>(null)
+  const [processingPlanState, setProcessingPlanState] = useState<
     'loading' | 'ready' | 'error'
   >('loading')
-  const [configurationError, setConfigurationError] = useState<string | null>(
+  const [processingPlanError, setProcessingPlanError] = useState<string | null>(
     null,
   )
   const [question, setQuestion] = useState('')
@@ -81,51 +81,51 @@ export function ChatPage() {
   )
   const [answerError, setAnswerError] = useState<string | null>(null)
 
-  async function loadConfiguration(signal?: AbortSignal) {
-    setConfigurationState('loading')
-    setConfigurationError(null)
+  async function loadProcessingPlan(signal?: AbortSignal) {
+    setProcessingPlanState('loading')
+    setProcessingPlanError(null)
     try {
-      const activeConfiguration = await requestActiveConfiguration(signal)
-      setConfiguration(activeConfiguration)
-      setConfigurationState('ready')
+      const activeProcessingPlan = await requestActiveProcessingPlan(signal)
+      setProcessingPlan(activeProcessingPlan)
+      setProcessingPlanState('ready')
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         return
       }
-      setConfigurationState('error')
-      setConfigurationError(
-        error instanceof Error ? error.message : 'No active index is ready.',
+      setProcessingPlanState('error')
+      setProcessingPlanError(
+        error instanceof Error ? error.message : 'No active plan is ready.',
       )
     }
   }
 
   useEffect(() => {
     const controller = new AbortController()
-    async function initializeConfiguration() {
+    async function initializeProcessingPlan() {
       try {
-        const activeConfiguration = await requestActiveConfiguration(
+        const activeProcessingPlan = await requestActiveProcessingPlan(
           controller.signal,
         )
-        setConfiguration(activeConfiguration)
-        setConfigurationState('ready')
+        setProcessingPlan(activeProcessingPlan)
+        setProcessingPlanState('ready')
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           return
         }
-        setConfigurationState('error')
-        setConfigurationError(
-          error instanceof Error ? error.message : 'No active index is ready.',
+        setProcessingPlanState('error')
+        setProcessingPlanError(
+          error instanceof Error ? error.message : 'No active plan is ready.',
         )
       }
     }
-    void initializeConfiguration()
+    void initializeProcessingPlan()
     return () => controller.abort()
   }, [])
 
   async function submitQuestion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const normalizedQuestion = question.trim()
-    if (!normalizedQuestion || !configuration || answerState === 'loading') {
+    if (!normalizedQuestion || !processingPlan || answerState === 'loading') {
       return
     }
 
@@ -134,7 +134,7 @@ export function ChatPage() {
     setAnswerError(null)
     setResponse(null)
     try {
-      const answer = await requestAnswer(normalizedQuestion, configuration.id)
+      const answer = await requestAnswer(normalizedQuestion, processingPlan.id)
       setResponse(answer)
       setAnswerState('idle')
     } catch (error) {
@@ -144,17 +144,17 @@ export function ChatPage() {
   }
 
   async function retryQuestion() {
-    if (!submittedQuestion || !configuration) {
+    if (!submittedQuestion || !processingPlan) {
       return
     }
-    await requestAnswerFromRetry(submittedQuestion)
+    await requestAnswerFromRetry(submittedQuestion, processingPlan.id)
   }
 
-  async function requestAnswerFromRetry(nextQuestion: string) {
+  async function requestAnswerFromRetry(nextQuestion: string, planId: string) {
     setAnswerState('loading')
     setAnswerError(null)
     try {
-      const answer = await requestAnswer(nextQuestion, configuration!.id)
+      const answer = await requestAnswer(nextQuestion, planId)
       setResponse(answer)
       setAnswerState('idle')
     } catch (error) {
@@ -163,8 +163,8 @@ export function ChatPage() {
     }
   }
 
-  const isBusy = configurationState === 'loading' || answerState === 'loading'
-  const canAsk = configurationState === 'ready' && answerState !== 'loading'
+  const isBusy = processingPlanState === 'loading' || answerState === 'loading'
+  const canAsk = processingPlanState === 'ready' && answerState !== 'loading'
 
   return (
     <div className="setup-shell chat-shell">
@@ -205,8 +205,10 @@ export function ChatPage() {
                 <p className="card-kicker">Private workspace</p>
                 <h2 id="conversation-title">A question, then the trail.</h2>
               </div>
-              {configuration && (
-                <span className="index-label">{configuration.name}</span>
+              {processingPlan && (
+                <span className="processing-plan-label">
+                  {processingPlan.name}
+                </span>
               )}
             </div>
 
@@ -218,7 +220,7 @@ export function ChatPage() {
                     aria-hidden="true"
                   />
                   <strong>Reading your sources…</strong>
-                  <p>Looking for evidence across the indexed documents.</p>
+                  <p>Looking for evidence across your processed documents.</p>
                 </div>
               )}
 
@@ -303,31 +305,31 @@ export function ChatPage() {
 
           <aside className="chat-sidebar" aria-label="Workspace status">
             <div className="chat-status-card">
-              <p className="card-kicker">Index status</p>
-              {configurationState === 'loading' && (
-                <p role="status">Checking your indexed workspace…</p>
+              <p className="card-kicker">Processing status</p>
+              {processingPlanState === 'loading' && (
+                <p role="status">Checking your processed workspace…</p>
               )}
-              {configurationState === 'ready' && (
+              {processingPlanState === 'ready' && (
                 <>
                   <strong>Ready for questions.</strong>
                   <p>
-                    Answers use your active index and include source links when
-                    evidence is found.
+                    Answers use your active processing plan and include source
+                    links when evidence is found.
                   </p>
                 </>
               )}
-              {configurationState === 'error' && (
+              {processingPlanState === 'error' && (
                 <div role="alert">
-                  <strong>{configurationError}</strong>
+                  <strong>{processingPlanError}</strong>
                   <p>
-                    {configurationError === INDEX_NOT_STARTED_ERROR
+                    {processingPlanError === PROCESSING_NOT_STARTED_ERROR
                       ? 'Selecting folders saves your source scope. The initial sync must run before documents can be searched.'
                       : 'Finish setup or try checking the workspace again.'}
                   </p>
                   <button
                     className="text-button"
                     type="button"
-                    onClick={() => void loadConfiguration()}
+                    onClick={() => void loadProcessingPlan()}
                   >
                     Check again
                   </button>
@@ -337,7 +339,7 @@ export function ChatPage() {
             <div className="chat-sidebar-links">
               <p className="card-kicker">Manage sources</p>
               <Link to="/folders">
-                Review indexed folders <span aria-hidden="true">↗</span>
+                Review source folders <span aria-hidden="true">↗</span>
               </Link>
               <Link to="/connect">
                 Check Google connection <span aria-hidden="true">↗</span>

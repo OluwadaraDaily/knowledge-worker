@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.embeddings import get_embedding_provider
 from app.api.dependencies.google import require_google_connection
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.index_config import IndexConfig
+from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.metadata_retrieval import search_by_metadata
@@ -42,24 +42,26 @@ class SearchResponse(BaseModel):
 search_router = APIRouter(prefix="/search")
 
 
-class ActiveIndexConfigurationResponse(BaseModel):
+class ActiveProcessingPlanResponse(BaseModel):
     id: UUID
     name: str
 
 
 @search_router.get(
-    "/config/active",
-    response_model=ActiveIndexConfigurationResponse,
-    summary="Return the active index configuration",
+    "/processing-plans/active",
+    response_model=ActiveProcessingPlanResponse,
+    summary="Return the active processing plan",
 )
-def active_index_configuration(
+def active_processing_plan(
     session: Annotated[Session, Depends(get_session)],
     _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-) -> ActiveIndexConfigurationResponse:
-    config = session.scalar(select(IndexConfig).where(IndexConfig.is_active.is_(True)))
-    if config is None:
-        raise HTTPException(status_code=404, detail="No active index configuration is available")
-    return ActiveIndexConfigurationResponse(id=config.id, name=config.name)
+) -> ActiveProcessingPlanResponse:
+    processing_plan = session.scalar(
+        select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True))
+    )
+    if processing_plan is None:
+        raise HTTPException(status_code=404, detail="No active processing plan is available")
+    return ActiveProcessingPlanResponse(id=processing_plan.id, name=processing_plan.name)
 
 
 def _response(result: NormalizedRetrievalResult) -> SearchResponse:
@@ -91,19 +93,21 @@ def vector_search(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
     provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
-    index_config_id: UUID,
+    processing_plan_id: UUID,
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    index_config = session.scalar(select(IndexConfig).where(IndexConfig.id == index_config_id))
-    if index_config is None:
-        raise HTTPException(status_code=404, detail="Index configuration was not found")
+    processing_plan = session.scalar(
+        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
+    )
+    if processing_plan is None:
+        raise HTTPException(status_code=404, detail="Processing plan was not found")
     try:
         results = search_by_vector(
             session,
             connection.user_id,
             query,
-            index_config,
+            processing_plan,
             provider,
             top_k=top_k,
         )
@@ -128,19 +132,21 @@ def vector_search(
 def keyword_search(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    index_config_id: UUID,
+    processing_plan_id: UUID,
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    index_config = session.scalar(select(IndexConfig).where(IndexConfig.id == index_config_id))
-    if index_config is None:
-        raise HTTPException(status_code=404, detail="Index configuration was not found")
+    processing_plan = session.scalar(
+        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
+    )
+    if processing_plan is None:
+        raise HTTPException(status_code=404, detail="Processing plan was not found")
     try:
         results = search_by_keyword(
             session,
             connection.user_id,
             query,
-            index_config,
+            processing_plan,
             top_k=top_k,
         )
     except ValueError as error:
@@ -161,19 +167,21 @@ def hybrid_search(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
     provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
-    index_config_id: UUID,
+    processing_plan_id: UUID,
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    index_config = session.scalar(select(IndexConfig).where(IndexConfig.id == index_config_id))
-    if index_config is None:
-        raise HTTPException(status_code=404, detail="Index configuration was not found")
+    processing_plan = session.scalar(
+        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
+    )
+    if processing_plan is None:
+        raise HTTPException(status_code=404, detail="Processing plan was not found")
     try:
         results = search_hybrid(
             session,
             connection.user_id,
             query,
-            index_config,
+            processing_plan,
             provider,
             top_k=top_k,
         )

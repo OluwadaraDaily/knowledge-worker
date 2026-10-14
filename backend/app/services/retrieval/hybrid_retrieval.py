@@ -5,8 +5,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.db.models.index_config import IndexConfig
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.db.models.processing_plan import ProcessingPlan
+from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.vector_retrieval import search_by_vector
 
@@ -60,7 +60,7 @@ def search_hybrid(
     session: Session,
     user_id: UUID,
     query: str,
-    index_config: IndexConfig,
+    processing_plan: ProcessingPlan,
     provider: EmbeddingProvider,
     *,
     top_k: int = 10,
@@ -72,8 +72,10 @@ def search_hybrid(
     if rrf_k <= 0:
         raise ValueError("rrf_k must be positive")
 
-    vector_results = search_by_vector(session, user_id, query, index_config, provider, top_k=top_k)
-    keyword_results = search_by_keyword(session, user_id, query, index_config, top_k=top_k)
+    vector_results = search_by_vector(
+        session, user_id, query, processing_plan, provider, top_k=top_k
+    )
+    keyword_results = search_by_keyword(session, user_id, query, processing_plan, top_k=top_k)
     candidates: dict[UUID, _FusedCandidate] = {}
 
     def add_results(results: Sequence[RetrievalCandidate], method: str) -> None:

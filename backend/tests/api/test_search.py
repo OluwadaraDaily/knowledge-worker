@@ -5,18 +5,20 @@ from fastapi.testclient import TestClient
 
 from app.api.dependencies.embeddings import get_embedding_provider
 from app.api.dependencies.google import get_optional_google_connection
+from app.db.models.chunking_method import ChunkingMethod
+from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.index_config import IndexConfig
+from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.main import create_app
 
 
 class SearchSession:
-    def __init__(self, index_config: IndexConfig) -> None:
-        self.index_config = index_config
+    def __init__(self, processing_plan: ProcessingPlan) -> None:
+        self.processing_plan = processing_plan
 
-    def scalar(self, _statement: object) -> IndexConfig:
-        return self.index_config
+    def scalar(self, _statement: object) -> ProcessingPlan:
+        return self.processing_plan
 
 
 class FailingProvider:
@@ -37,13 +39,16 @@ def _connection() -> GoogleConnection:
     )
 
 
-def _config() -> IndexConfig:
-    return IndexConfig(
+def _config() -> ProcessingPlan:
+    return ProcessingPlan(
         id=uuid4(),
         name="test",
-        chunking_strategy="fixed_tokens",
-        embedding_model="test-model",
-        embedding_dimensions=2,
+        chunking_method=ChunkingMethod(
+            id=uuid4(), name="fixed", method="fixed_tokens", chunk_size=500, chunk_overlap=50
+        ),
+        embedding_method=EmbeddingMethod(
+            id=uuid4(), name="test-model", model="test-model", dimensions=2
+        ),
     )
 
 
@@ -55,7 +60,7 @@ def test_vector_search_reports_unconfigured_provider() -> None:
         with TestClient(app) as client:
             response = client.get(
                 "/api/v1/search/vector",
-                params={"query": "test", "index_config_id": str(uuid4())},
+                params={"query": "test", "processing_plan_id": str(uuid4())},
             )
     finally:
         app.dependency_overrides.clear()
@@ -64,14 +69,14 @@ def test_vector_search_reports_unconfigured_provider() -> None:
     assert response.json() == {"detail": "Embedding provider is not configured"}
 
 
-def test_active_index_configuration_returns_id_and_name() -> None:
+def test_active_processing_plan_returns_id_and_name() -> None:
     app = create_app()
     config = _config()
     app.dependency_overrides[get_session] = lambda: SearchSession(config)
     app.dependency_overrides[get_optional_google_connection] = _connection
     try:
         with TestClient(app) as client:
-            response = client.get("/api/v1/search/config/active")
+            response = client.get("/api/v1/search/processing-plans/active")
     finally:
         app.dependency_overrides.clear()
 
@@ -86,7 +91,7 @@ def test_vector_search_requires_google_connection() -> None:
         with TestClient(app) as client:
             response = client.get(
                 "/api/v1/search/vector",
-                params={"query": "test", "index_config_id": str(uuid4())},
+                params={"query": "test", "processing_plan_id": str(uuid4())},
             )
     finally:
         app.dependency_overrides.clear()
@@ -102,7 +107,7 @@ def test_keyword_search_requires_google_connection() -> None:
         with TestClient(app) as client:
             response = client.get(
                 "/api/v1/search/keyword",
-                params={"query": "test", "index_config_id": str(uuid4())},
+                params={"query": "test", "processing_plan_id": str(uuid4())},
             )
     finally:
         app.dependency_overrides.clear()
@@ -126,7 +131,7 @@ def test_embedding_search_reports_provider_failure(path: str) -> None:
         with TestClient(app) as client:
             response = client.get(
                 path,
-                params={"query": "test", "index_config_id": str(config.id)},
+                params={"query": "test", "processing_plan_id": str(config.id)},
             )
     finally:
         app.dependency_overrides.clear()

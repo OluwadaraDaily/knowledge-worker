@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
 from app.db.models.document import Document
-from app.db.models.document_index import DocumentIndex
-from app.db.models.index_config import IndexConfig
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.db.models.document_chunk_set import DocumentChunkSet
+from app.db.models.processing_plan import ProcessingPlan
+from app.services.document_processing.embeddings import EmbeddingProvider
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,37 +28,37 @@ def search_by_vector(
     session: Session,
     user_id: UUID,
     query: str,
-    index_config: IndexConfig,
+    processing_plan: ProcessingPlan,
     provider: EmbeddingProvider,
     *,
     top_k: int = 10,
 ) -> tuple[VectorSearchResult, ...]:
-    """Embed a query and return nearest chunks from one ready index configuration."""
+    """Embed a query and return nearest chunks from one ready processing plan."""
     if not query.strip():
         raise ValueError("query must not be empty")
     if top_k <= 0:
         raise ValueError("top_k must be positive")
-    if provider.model != index_config.embedding_model:
-        raise ValueError("Embedding provider model does not match index configuration")
-    if provider.dimensions != index_config.embedding_dimensions:
-        raise ValueError("Embedding provider dimensions do not match index configuration")
+    if provider.model != processing_plan.embedding_method.model:
+        raise ValueError("Embedding provider model does not match embedding method")
+    if provider.dimensions != processing_plan.embedding_method.dimensions:
+        raise ValueError("Embedding provider dimensions do not match embedding method")
 
     vectors = provider.embed((query,))
     if len(vectors) != 1:
         raise ValueError("Embedding provider returned an unexpected vector count")
     query_vector = vectors[0]
-    if len(query_vector) != index_config.embedding_dimensions:
+    if len(query_vector) != processing_plan.embedding_method.dimensions:
         raise ValueError("Embedding provider returned an unexpected vector dimension")
 
     distance = Chunk.embedding.op("<=>")(list(query_vector)).label("distance")
     statement = (
         select(Chunk, Document, distance)
-        .join(DocumentIndex, Chunk.document_index_id == DocumentIndex.id)
-        .join(Document, DocumentIndex.document_id == Document.id)
+        .join(DocumentChunkSet, Chunk.document_chunk_set_id == DocumentChunkSet.id)
+        .join(Document, DocumentChunkSet.document_id == Document.id)
         .where(
             Document.user_id == user_id,
-            DocumentIndex.index_config_id == index_config.id,
-            DocumentIndex.status == "ready",
+            DocumentChunkSet.processing_plan_id == processing_plan.id,
+            DocumentChunkSet.status == "ready",
             Chunk.embedding.is_not(None),
         )
         .order_by(distance)

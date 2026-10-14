@@ -13,10 +13,10 @@ from app.api.dependencies.generation import get_llm_provider
 from app.api.dependencies.google import require_google_connection
 from app.api.routes.search import SearchResponse, _response
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.index_config import IndexConfig
+from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
+from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.generation import GroundedAnswerService, GroundedContext, LLMProvider
-from app.services.indexing.embeddings import EmbeddingProvider
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.metadata_retrieval import search_by_metadata
 from app.services.retrieval.query_routing import QueryStrategy, route_query
@@ -36,7 +36,7 @@ class ChatFilters(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    index_config_id: UUID
+    processing_plan_id: UUID
     top_k: int = Field(default=10, ge=1, le=100)
     filters: ChatFilters | None = None
 
@@ -111,7 +111,7 @@ def _retrieve(
     session: Session,
     connection: GoogleConnection,
     request: ChatRequest,
-    index_config: IndexConfig,
+    processing_plan: ProcessingPlan,
     embedding_provider: EmbeddingProvider | None,
 ) -> tuple[QueryStrategy, tuple[NormalizedRetrievalResult, ...]]:
     route = route_query(request.question)
@@ -141,7 +141,7 @@ def _retrieve(
             session,
             connection.user_id,
             request.question,
-            index_config,
+            processing_plan,
             embedding_provider,
             top_k=request.top_k,
         )
@@ -150,7 +150,7 @@ def _retrieve(
             session,
             connection.user_id,
             request.question,
-            index_config,
+            processing_plan,
             embedding_provider,
             top_k=request.top_k,
         )
@@ -176,13 +176,13 @@ def chat(
     ],
 ) -> ChatResponse:
     try:
-        index_config = session.scalar(
-            select(IndexConfig).where(IndexConfig.id == request.index_config_id)
+        processing_plan = session.scalar(
+            select(ProcessingPlan).where(ProcessingPlan.id == request.processing_plan_id)
         )
-        if index_config is None:
-            raise HTTPException(status_code=404, detail="Index configuration was not found")
+        if processing_plan is None:
+            raise HTTPException(status_code=404, detail="Processing plan was not found")
         strategy, retrieval = _retrieve(
-            session, connection, request, index_config, embedding_provider
+            session, connection, request, processing_plan, embedding_provider
         )
         contexts = tuple(_source(result) for result in retrieval)
         answer = GroundedAnswerService(llm_provider).answer(request.question, contexts)

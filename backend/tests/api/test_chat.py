@@ -9,19 +9,21 @@ from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
 from app.api.dependencies.google import get_optional_google_connection
 from app.api.routes import chat as chat_module
+from app.db.models.chunking_method import ChunkingMethod
+from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.index_config import IndexConfig
+from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.main import create_app
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
 
 
 class ChatSession:
-    def __init__(self, index_config: IndexConfig) -> None:
-        self.index_config = index_config
+    def __init__(self, processing_plan: ProcessingPlan) -> None:
+        self.processing_plan = processing_plan
 
-    def scalar(self, _statement: object) -> IndexConfig:
-        return self.index_config
+    def scalar(self, _statement: object) -> ProcessingPlan:
+        return self.processing_plan
 
 
 class EmbeddingProvider:
@@ -59,18 +61,21 @@ def _connection() -> GoogleConnection:
     )
 
 
-def _config() -> IndexConfig:
-    return IndexConfig(
+def _config() -> ProcessingPlan:
+    return ProcessingPlan(
         id=uuid4(),
         name="test",
-        chunking_strategy="fixed_tokens",
-        embedding_model="test-model",
-        embedding_dimensions=2,
+        chunking_method=ChunkingMethod(
+            id=uuid4(), name="fixed", method="fixed_tokens", chunk_size=500, chunk_overlap=50
+        ),
+        embedding_method=EmbeddingMethod(
+            id=uuid4(), name="test-model", model="test-model", dimensions=2
+        ),
     )
 
 
 def _app(
-    config: IndexConfig,
+    config: ProcessingPlan,
     connection: GoogleConnection,
     llm_response: str,
 ) -> FastAPI:
@@ -119,7 +124,7 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
         with TestClient(app) as client:
             result_response = client.post(
                 "/api/v1/chat",
-                json={"question": "What did the study find?", "index_config_id": str(config.id)},
+                json={"question": "What did the study find?", "processing_plan_id": str(config.id)},
             )
     finally:
         app.dependency_overrides.clear()
@@ -146,7 +151,7 @@ def test_chat_returns_insufficient_evidence_without_retrieval(
         with TestClient(app) as client:
             result_response = client.post(
                 "/api/v1/chat",
-                json={"question": "What is missing?", "index_config_id": str(config.id)},
+                json={"question": "What is missing?", "processing_plan_id": str(config.id)},
             )
     finally:
         app.dependency_overrides.clear()
@@ -170,7 +175,7 @@ def test_chat_returns_insufficient_evidence_when_llm_provider_fails(
         with TestClient(app) as client:
             result_response = client.post(
                 "/api/v1/chat",
-                json={"question": "What did the study find?", "index_config_id": str(config.id)},
+                json={"question": "What did the study find?", "processing_plan_id": str(config.id)},
             )
     finally:
         app.dependency_overrides.clear()
@@ -187,9 +192,9 @@ def test_chat_returns_insufficient_evidence_when_llm_provider_fails(
 @pytest.mark.parametrize(
     "payload",
     [
-        {"question": "   ", "index_config_id": str(uuid4())},
-        {"question": "valid", "index_config_id": str(uuid4()), "top_k": 0},
-        {"question": "valid", "index_config_id": str(uuid4()), "top_k": 101},
+        {"question": "   ", "processing_plan_id": str(uuid4())},
+        {"question": "valid", "processing_plan_id": str(uuid4()), "top_k": 0},
+        {"question": "valid", "processing_plan_id": str(uuid4()), "top_k": 101},
     ],
 )
 def test_chat_validates_question_and_top_k(payload: dict[str, object]) -> None:
@@ -207,7 +212,7 @@ def test_chat_validates_question_and_top_k(payload: dict[str, object]) -> None:
     assert result_response.status_code == 422
 
 
-def test_chat_reports_missing_index_configuration() -> None:
+def test_chat_reports_missing_processing_plan() -> None:
     connection = _connection()
     app = _app(_config(), connection, json.dumps({"answer": "answer", "citations": []}))
     app.dependency_overrides[get_session] = lambda: type(
@@ -218,13 +223,13 @@ def test_chat_reports_missing_index_configuration() -> None:
         with TestClient(app) as client:
             result_response = client.post(
                 "/api/v1/chat",
-                json={"question": "Question", "index_config_id": str(missing_id)},
+                json={"question": "Question", "processing_plan_id": str(missing_id)},
             )
     finally:
         app.dependency_overrides.clear()
 
     assert result_response.status_code == 404
-    assert result_response.json() == {"detail": "Index configuration was not found"}
+    assert result_response.json() == {"detail": "Processing plan was not found"}
 
 
 def test_chat_hides_retrieval_failures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,7 +247,7 @@ def test_chat_hides_retrieval_failures(monkeypatch: pytest.MonkeyPatch) -> None:
         with TestClient(app) as client:
             result_response = client.post(
                 "/api/v1/chat",
-                json={"question": "Question", "index_config_id": str(config.id)},
+                json={"question": "Question", "processing_plan_id": str(config.id)},
             )
     finally:
         app.dependency_overrides.clear()

@@ -4,8 +4,10 @@ from uuid import UUID
 import pytest
 from sqlalchemy.orm import Session
 
-from app.db.models.index_config import IndexConfig
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.db.models.chunking_method import ChunkingMethod
+from app.db.models.embedding_method import EmbeddingMethod
+from app.db.models.processing_plan import ProcessingPlan
+from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.keyword_retrieval import KeywordSearchResult
 from app.services.retrieval.vector_retrieval import VectorSearchResult
@@ -20,13 +22,16 @@ class Provider:
     dimensions = 2
 
 
-def config() -> IndexConfig:
-    return IndexConfig(
+def config() -> ProcessingPlan:
+    return ProcessingPlan(
         id=UUID(int=4),
         name="test",
-        chunking_strategy="fixed_tokens",
-        embedding_model="test-model",
-        embedding_dimensions=2,
+        chunking_method=ChunkingMethod(
+            id=UUID(int=5), name="fixed", method="fixed_tokens", chunk_size=500, chunk_overlap=50
+        ),
+        embedding_method=EmbeddingMethod(
+            id=UUID(int=6), name="test-model", model="test-model", dimensions=2
+        ),
     )
 
 

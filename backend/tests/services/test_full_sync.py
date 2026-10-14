@@ -6,15 +6,17 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.document import Document
 from app.db.models.document_content import DocumentContent
+from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.index_config import IndexConfig
 from app.db.models.indexed_folder import IndexedFolder
+from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
 from app.integrations.google.interfaces import GoogleDriveFile
+from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
-from app.services.indexing.embeddings import EmbeddingProvider
 from app.services.ingestion.document_ingestion import DocumentIngestionResult
 from app.services.synchronization import full_sync
 from app.services.synchronization.full_sync import (
@@ -73,15 +75,20 @@ def _file(document_id: str, modified_at: datetime | None = None) -> GoogleDriveF
     )
 
 
-def _config() -> IndexConfig:
-    return IndexConfig(
+def _config() -> ProcessingPlan:
+    return ProcessingPlan(
         id=UUID(int=10),
         name="fixed-500-50",
-        chunking_strategy="fixed_tokens",
-        chunk_size=500,
-        chunk_overlap=50,
-        embedding_model="test-model",
-        embedding_dimensions=2,
+        chunking_method=ChunkingMethod(
+            id=UUID(int=11),
+            name="fixed-500-50",
+            method="fixed_tokens",
+            chunk_size=500,
+            chunk_overlap=50,
+        ),
+        embedding_method=EmbeddingMethod(
+            id=UUID(int=12), name="test-model", model="test-model", dimensions=2
+        ),
     )
 
 
@@ -149,7 +156,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
         "discover_selected_google_docs",
         lambda *_args: GoogleDriveDocumentsResult((first, second), complete=True),
     )
-    monkeypatch.setattr(full_sync, "get_active_index_configuration", lambda _session: _config())
+    monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
     monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
     monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
     monkeypatch.setattr(
@@ -161,7 +168,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
             None if drive_file.id == "doc-1" else "transient",
         ),
     )
-    monkeypatch.setattr(full_sync, "index_document", lambda *_args: (None, ()))
+    monkeypatch.setattr(full_sync, "create_document_chunk_set", lambda *_args: (None, ()))
 
     result = run_initial_sync(
         cast(Session, session),
@@ -181,7 +188,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
     assert session.commits >= 5
 
 
-def test_initial_sync_completes_empty_baseline_without_index_configuration(
+def test_initial_sync_completes_empty_baseline_without_processing_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = _connection()
@@ -248,7 +255,7 @@ def test_initial_sync_skips_an_unchanged_ready_document(
         "discover_selected_google_docs",
         lambda *_args: GoogleDriveDocumentsResult((_file("doc-1"),), complete=True),
     )
-    monkeypatch.setattr(full_sync, "get_active_index_configuration", lambda _session: _config())
+    monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
     monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
     monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: True)
 
@@ -291,7 +298,7 @@ def test_initial_sync_records_fatal_configuration_failure(
     )
     monkeypatch.setattr(
         full_sync,
-        "get_active_index_configuration",
+        "get_active_processing_plan",
         lambda _session: (_ for _ in ()).throw(ValueError("configuration unavailable")),
     )
 

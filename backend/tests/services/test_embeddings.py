@@ -1,4 +1,4 @@
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.document_processing.embeddings import EmbeddingProvider
 
 
 class FakeEmbeddingProvider:

@@ -5,12 +5,14 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
+from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.document import Document
-from app.db.models.document_index import DocumentIndex
-from app.db.models.index_config import IndexConfig
-from app.services.indexing import orchestration as indexing
-from app.services.indexing.chunking import DocumentChunk
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.db.models.document_chunk_set import DocumentChunkSet
+from app.db.models.embedding_method import EmbeddingMethod
+from app.db.models.processing_plan import ProcessingPlan
+from app.services.document_processing import document_processing
+from app.services.document_processing.chunking import DocumentChunk
+from app.services.document_processing.embeddings import EmbeddingProvider
 
 
 class FakeSession:
@@ -39,51 +41,60 @@ def _document() -> Document:
     return Document(id=UUID(int=1), user_id=UUID(int=2), google_file_id="doc-1")
 
 
-def _config() -> IndexConfig:
-    return IndexConfig(
+def _config() -> ProcessingPlan:
+    chunking_method = ChunkingMethod(
+        id=UUID(int=5),
+        name="fixed-500-50",
+        method="fixed_tokens",
+        chunk_size=500,
+        chunk_overlap=50,
+    )
+    embedding_method = EmbeddingMethod(
+        id=UUID(int=6), name="test-model", model="test-model", dimensions=2
+    )
+    return ProcessingPlan(
         id=UUID(int=4),
         name="fixed",
-        chunking_strategy="fixed_tokens",
-        embedding_model="test-model",
-        embedding_dimensions=2,
+        chunking_method=chunking_method,
+        embedding_method=embedding_method,
     )
 
 
-def _index(chunks: tuple[Chunk, ...]) -> DocumentIndex:
-    result = DocumentIndex(
+def _index(chunks: tuple[Chunk, ...]) -> DocumentChunkSet:
+    result = DocumentChunkSet(
         id=UUID(int=3),
         document_id=UUID(int=1),
-        index_config_id=UUID(int=4),
+        processing_plan_id=UUID(int=4),
         content_hash="hash",
         status="pending",
     )
     for chunk in chunks:
-        chunk.document_index_id = result.id
+        chunk.document_chunk_set_id = result.id
     return result
 
 
-def test_index_document_embeds_missing_vectors_and_marks_index_ready(
+def test_create_document_chunk_set_embeds_missing_vectors_and_marks_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = FakeSession()
     chunker = FakeChunker()
     chunk = Chunk(content="one two")
-    document_index = _index((chunk,))
+    document_chunk_set = _index((chunk,))
     calls: list[tuple[object, ...]] = []
 
-    def fake_persist(*args: object) -> tuple[DocumentIndex, tuple[Chunk, ...]]:
+    def fake_persist(*args: object) -> tuple[DocumentChunkSet, tuple[Chunk, ...]]:
         calls.append(args)
-        return document_index, (chunk,)
+        return document_chunk_set, (chunk,)
 
     def fake_embed(*args: object) -> tuple[Chunk, ...]:
         calls.append(args)
         chunk.embedding = [1.0, 2.0]
         return (chunk,)
 
-    monkeypatch.setattr(indexing, "persist_document_chunks", fake_persist)
-    monkeypatch.setattr(indexing, "embed_and_store_chunks", fake_embed)
+    monkeypatch.setattr(document_processing, "persist_document_chunk_set", fake_persist)
+    monkeypatch.setattr(document_processing, "embed_and_store_chunks", fake_embed)
 
-    result_index, result_chunks = indexing.index_document(
+    result_index, result_chunks = document_processing.create_document_chunk_set(
         cast(Session, session),
         _document(),
         "one two",
@@ -100,19 +111,19 @@ def test_index_document_embeds_missing_vectors_and_marks_index_ready(
     assert session.commits == 2
 
 
-def test_index_document_rerun_skips_chunks_that_already_have_vectors(
+def test_create_document_chunk_set_rerun_skips_chunks_that_already_have_vectors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = FakeSession()
     chunker = FakeChunker()
     chunk = Chunk(content="one two", embedding=[1.0, 2.0])
-    document_index = _index((chunk,))
+    document_chunk_set = _index((chunk,))
     embed_calls = 0
 
     monkeypatch.setattr(
-        indexing,
-        "persist_document_chunks",
-        lambda *args: (document_index, (chunk,)),
+        document_processing,
+        "persist_document_chunk_set",
+        lambda *args: (document_chunk_set, (chunk,)),
     )
 
     def fake_embed(*args: object) -> tuple[Chunk, ...]:
@@ -120,9 +131,9 @@ def test_index_document_rerun_skips_chunks_that_already_have_vectors(
         embed_calls += 1
         return (chunk,)
 
-    monkeypatch.setattr(indexing, "embed_and_store_chunks", fake_embed)
+    monkeypatch.setattr(document_processing, "embed_and_store_chunks", fake_embed)
 
-    indexing.index_document(
+    document_processing.create_document_chunk_set(
         cast(Session, session),
         _document(),
         "one two",
@@ -136,26 +147,26 @@ def test_index_document_rerun_skips_chunks_that_already_have_vectors(
     assert session.commits == 1
 
 
-def test_index_document_marks_index_failed_when_embedding_fails(
+def test_create_document_chunk_set_marks_failed_when_embedding_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = FakeSession()
     chunk = Chunk(content="one two")
-    document_index = _index((chunk,))
+    document_chunk_set = _index((chunk,))
 
     monkeypatch.setattr(
-        indexing,
-        "persist_document_chunks",
-        lambda *args: (document_index, (chunk,)),
+        document_processing,
+        "persist_document_chunk_set",
+        lambda *args: (document_chunk_set, (chunk,)),
     )
 
     def fail_embed(*args: object) -> tuple[Chunk, ...]:
         raise TimeoutError("provider timed out")
 
-    monkeypatch.setattr(indexing, "embed_and_store_chunks", fail_embed)
+    monkeypatch.setattr(document_processing, "embed_and_store_chunks", fail_embed)
 
     with pytest.raises(TimeoutError, match="provider timed out"):
-        indexing.index_document(
+        document_processing.create_document_chunk_set(
             cast(Session, session),
             _document(),
             "one two",
@@ -165,22 +176,22 @@ def test_index_document_marks_index_failed_when_embedding_fails(
             cast(EmbeddingProvider, FakeProvider()),
         )
 
-    assert document_index.status == "failed"
+    assert document_chunk_set.status == "failed"
     assert session.commits == 2
 
 
-def test_index_document_can_retry_a_failed_index_without_recreating_chunks(
+def test_create_document_chunk_set_can_retry_a_failed_set_without_recreating_chunks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = FakeSession()
     chunk = Chunk(content="one two")
-    document_index = _index((chunk,))
+    document_chunk_set = _index((chunk,))
     embed_attempts = 0
 
     monkeypatch.setattr(
-        indexing,
-        "persist_document_chunks",
-        lambda *args: (document_index, (chunk,)),
+        document_processing,
+        "persist_document_chunk_set",
+        lambda *args: (document_chunk_set, (chunk,)),
     )
 
     def retryable_embed(*args: object) -> tuple[Chunk, ...]:
@@ -191,7 +202,7 @@ def test_index_document_can_retry_a_failed_index_without_recreating_chunks(
         chunk.embedding = [1.0, 2.0]
         return (chunk,)
 
-    monkeypatch.setattr(indexing, "embed_and_store_chunks", retryable_embed)
+    monkeypatch.setattr(document_processing, "embed_and_store_chunks", retryable_embed)
     arguments = (
         cast(Session, session),
         _document(),
@@ -203,8 +214,8 @@ def test_index_document_can_retry_a_failed_index_without_recreating_chunks(
     )
 
     with pytest.raises(TimeoutError):
-        indexing.index_document(*arguments)
-    result_index, result_chunks = indexing.index_document(*arguments)
+        document_processing.create_document_chunk_set(*arguments)
+    result_index, result_chunks = document_processing.create_document_chunk_set(*arguments)
 
     assert embed_attempts == 2
     assert result_index.status == "ready"

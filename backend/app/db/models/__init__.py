@@ -1,12 +1,14 @@
 from .base import Base
 from .chunk import Chunk
+from .chunking_method import ChunkingMethod
 from .document import Document
+from .document_chunk_set import DocumentChunkSet
 from .document_content import DocumentContent
-from .document_index import DocumentIndex
+from .embedding_method import EmbeddingMethod
 from .google_connection import GoogleConnection
-from .index_config import IndexConfig
 from .indexed_folder import IndexedFolder
 from .oauth_state import OAuthState
+from .processing_plan import ProcessingPlan
 from .sync_run import SyncRun
 from .sync_state import SyncState
 from .user import User
@@ -14,13 +16,15 @@ from .user import User
 __all__ = [
     "Base",
     "Chunk",
+    "ChunkingMethod",
     "Document",
+    "DocumentChunkSet",
     "DocumentContent",
-    "DocumentIndex",
+    "EmbeddingMethod",
     "GoogleConnection",
-    "IndexConfig",
     "IndexedFolder",
     "OAuthState",
+    "ProcessingPlan",
     "SyncRun",
     "SyncState",
     "User",

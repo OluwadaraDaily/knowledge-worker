@@ -13,9 +13,7 @@ class DocumentContent(Base):
     __table_args__ = (UniqueConstraint("document_id", name="uq_document_contents_document"),)
 
     id: Mapped[UUID] = uuid_primary_key()
-    document_id: Mapped[UUID] = mapped_column(
-        ForeignKey("documents.id", ondelete="CASCADE"), index=True
-    )
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
     content: Mapped[str] = mapped_column(Text, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     extracted_at: Mapped[datetime] = required_timestamp_column()

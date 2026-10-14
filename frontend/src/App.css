@@ -1375,7 +1375,7 @@ p {
   letter-spacing: -0.06em;
 }
 
-.index-label,
+.processing-plan-label,
 .answer-meta,
 .source-cards-heading > span {
   color: var(--muted);
@@ -1385,7 +1385,7 @@ p {
   text-transform: uppercase;
 }
 
-.index-label {
+.processing-plan-label {
   max-width: 10rem;
   padding: 0.45rem 0.55rem;
   border: 1px solid var(--line);

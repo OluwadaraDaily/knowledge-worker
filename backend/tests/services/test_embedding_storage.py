@@ -4,9 +4,9 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
-from app.db.models.index_config import IndexConfig
-from app.services.indexing.embedding_pipeline import embed_and_store_chunks
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.db.models.embedding_method import EmbeddingMethod
+from app.services.document_processing.embedding_storage import embed_and_store_chunks
+from app.services.document_processing.embeddings import EmbeddingProvider
 
 
 class FakeProvider:
@@ -46,13 +46,8 @@ class FakeSession:
         self.rollbacks += 1
 
 
-def _config() -> IndexConfig:
-    return IndexConfig(
-        name="test",
-        chunking_strategy="fixed_tokens",
-        embedding_model="test-model",
-        embedding_dimensions=2,
-    )
+def _embedding_method() -> EmbeddingMethod:
+    return EmbeddingMethod(name="test", model="test-model", dimensions=2)
 
 
 def test_embed_and_store_chunks_batches_and_assigns_vectors() -> None:
@@ -61,7 +56,11 @@ def test_embed_and_store_chunks_batches_and_assigns_vectors() -> None:
     session = FakeSession()
 
     result = embed_and_store_chunks(
-        cast(Session, session), chunks, _config(), cast(EmbeddingProvider, provider), batch_size=2
+        cast(Session, session),
+        chunks,
+        _embedding_method(),
+        cast(EmbeddingProvider, provider),
+        batch_size=2,
     )
 
     assert provider.batches == [("one", "two words"), ("three",)]
@@ -74,7 +73,7 @@ def test_embed_and_store_chunks_rejects_nonpositive_batch_size() -> None:
         embed_and_store_chunks(
             cast(Session, FakeSession()),
             (Chunk(content="one"),),
-            _config(),
+            _embedding_method(),
             cast(EmbeddingProvider, FakeProvider()),
             batch_size=0,
         )
@@ -88,7 +87,7 @@ def test_embed_and_store_chunks_rolls_back_on_provider_count_mismatch() -> None:
         embed_and_store_chunks(
             cast(Session, session),
             (Chunk(content="one"),),
-            _config(),
+            _embedding_method(),
             cast(EmbeddingProvider, provider),
         )
 
@@ -113,7 +112,7 @@ def test_embed_and_store_chunks_rolls_back_on_batch_failure(
         embed_and_store_chunks(
             cast(Session, session),
             chunks,
-            _config(),
+            _embedding_method(),
             cast(EmbeddingProvider, provider),
             batch_size=2,
         )
@@ -141,7 +140,7 @@ def test_embed_and_store_chunks_rejects_provider_configuration_mismatch(
         embed_and_store_chunks(
             cast(Session, session),
             (Chunk(content="one"),),
-            _config(),
+            _embedding_method(),
             cast(EmbeddingProvider, provider),
         )
 

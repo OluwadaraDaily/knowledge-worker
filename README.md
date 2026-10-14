@@ -55,7 +55,7 @@ uses Vite's default port.
 
 The repository currently includes the Google Drive/Docs ingestion flow,
 canonical document storage, deterministic classification, configurable
-chunking, and persistence of metadata-rich document indexes. Embedding
-generation and vector persistence are the current indexing work in progress;
-retrieval and chat are not implemented yet. Start PostgreSQL with Docker
+chunking, processing plans, and persistence of metadata-rich document chunk
+sets. Embedding generation and vector persistence are implemented through the
+document-processing pipeline; retrieval and chat are also available. Start PostgreSQL with Docker
 Compose and apply the Alembic migrations before running database-backed flows.

@@ -1,6 +1,6 @@
 from fastapi import HTTPException
 
-from app.services.indexing.embeddings import EmbeddingProvider
+from app.services.document_processing.embeddings import EmbeddingProvider
 
 
 def get_embedding_provider() -> EmbeddingProvider:

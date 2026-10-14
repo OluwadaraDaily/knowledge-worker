@@ -8,19 +8,19 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.models.document import Document
+from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.document_content import DocumentContent
-from app.db.models.document_index import DocumentIndex
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.index_config import IndexConfig
+from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
 from app.db.models.user import User
 from app.integrations.google.interfaces import GoogleDriveFile
+from app.services.document_processing.chunking import FixedTokenChunker, HeadingAwareChunker
+from app.services.document_processing.document_processing import create_document_chunk_set
+from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.document_processing.processing_plans import get_active_processing_plan
 from app.services.google_drive.document_discovery import discover_selected_google_docs
 from app.services.google_drive.folder_selection import list_selected_folders
-from app.services.indexing.chunking import FixedTokenChunker, HeadingAwareChunker
-from app.services.indexing.embeddings import EmbeddingProvider
-from app.services.indexing.index_configurations import get_active_index_configuration
-from app.services.indexing.orchestration import index_document
 from app.services.ingestion.document_ingestion import ingest_google_document
 
 INITIAL_SYNC: Final = "initial"
@@ -75,21 +75,22 @@ def _new_run(session: Session, user_id: UUID) -> SyncRun:
     return run
 
 
-def _chunker_for(index_config: IndexConfig) -> FixedTokenChunker | HeadingAwareChunker:
-    if index_config.chunking_strategy == "fixed_tokens":
-        if index_config.chunk_size is None:
-            raise ValueError("Fixed-token index configurations require chunk_size")
-        return FixedTokenChunker(index_config.chunk_size, index_config.chunk_overlap or 0)
-    if index_config.chunking_strategy == "heading_aware":
-        return HeadingAwareChunker(index_config.chunk_size or 800)
-    raise ValueError("Unsupported index chunking strategy")
+def _chunker_for(processing_plan: ProcessingPlan) -> FixedTokenChunker | HeadingAwareChunker:
+    method = processing_plan.chunking_method
+    if method.method == "fixed_tokens":
+        if method.chunk_size is None:
+            raise ValueError("Fixed-token chunking methods require chunk_size")
+        return FixedTokenChunker(method.chunk_size, method.chunk_overlap or 0)
+    if method.method == "heading_aware":
+        return HeadingAwareChunker(method.chunk_size or 800)
+    raise ValueError("Unsupported chunking method")
 
 
 def _is_unchanged_and_indexed(
     session: Session,
     user_id: UUID,
     drive_file: GoogleDriveFile,
-    index_config: IndexConfig,
+    processing_plan: ProcessingPlan,
 ) -> bool:
     document = session.scalar(
         select(Document).where(
@@ -107,11 +108,11 @@ def _is_unchanged_and_indexed(
         session.scalar(select(DocumentContent).where(DocumentContent.document_id == document.id))
         is not None
         and session.scalar(
-            select(DocumentIndex).where(
-                DocumentIndex.document_id == document.id,
-                DocumentIndex.index_config_id == index_config.id,
-                DocumentIndex.content_hash == document.content_hash,
-                DocumentIndex.status == "ready",
+            select(DocumentChunkSet).where(
+                DocumentChunkSet.document_id == document.id,
+                DocumentChunkSet.processing_plan_id == processing_plan.id,
+                DocumentChunkSet.content_hash == document.content_hash,
+                DocumentChunkSet.status == "ready",
             )
         )
         is not None
@@ -128,12 +129,12 @@ def _sync_document(
     connection: GoogleConnection,
     drive_file: GoogleDriveFile,
     folder_names: dict[str, str],
-    index_config: IndexConfig,
+    processing_plan: ProcessingPlan,
     chunker: FixedTokenChunker | HeadingAwareChunker,
     provider: EmbeddingProvider,
 ) -> DocumentSyncResult:
     """Ingest and index one discovered document, returning safe progress data."""
-    if _is_unchanged_and_indexed(session, connection.user_id, drive_file, index_config):
+    if _is_unchanged_and_indexed(session, connection.user_id, drive_file, processing_plan):
         return DocumentSyncResult("skipped")
 
     ingested = False
@@ -166,12 +167,12 @@ def _sync_document(
         )
         if content is None:
             raise RuntimeError("Ingestion did not persist document content")
-        index_document(
+        create_document_chunk_set(
             session,
             document,
             content.content,
             content.content_hash,
-            index_config,
+            processing_plan,
             chunker,
             provider,
         )
@@ -224,8 +225,8 @@ def run_initial_sync(
             status = PARTIALLY_FAILED if not discovery.complete else COMPLETED
             return _finish(session, run, status, discovery.warning)
 
-        index_config = get_active_index_configuration(session)
-        chunker = _chunker_for(index_config)
+        processing_plan = get_active_processing_plan(session)
+        chunker = _chunker_for(processing_plan)
         folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
 
         for drive_file in discovery.files:
@@ -235,7 +236,7 @@ def run_initial_sync(
                 connection,
                 drive_file,
                 folder_names,
-                index_config,
+                processing_plan,
                 chunker,
                 provider,
             )

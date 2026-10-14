@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.indexing.chunking import (
+from app.services.document_processing.chunking import (
     BASELINE_FIXED_CONFIGURATIONS,
     DocumentChunk,
     FixedTokenChunker,

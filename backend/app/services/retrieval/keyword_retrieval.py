@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
 from app.db.models.document import Document
-from app.db.models.document_index import DocumentIndex
-from app.db.models.index_config import IndexConfig
+from app.db.models.document_chunk_set import DocumentChunkSet
+from app.db.models.processing_plan import ProcessingPlan
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +27,7 @@ def search_by_keyword(
     session: Session,
     user_id: UUID,
     query: str,
-    index_config: IndexConfig,
+    processing_plan: ProcessingPlan,
     *,
     top_k: int = 10,
 ) -> tuple[KeywordSearchResult, ...]:
@@ -42,12 +42,12 @@ def search_by_keyword(
     rank = func.ts_rank_cd(Chunk.search_vector, query_vector).label("rank")
     statement = (
         select(Chunk, Document, rank)
-        .join(DocumentIndex, Chunk.document_index_id == DocumentIndex.id)
-        .join(Document, DocumentIndex.document_id == Document.id)
+        .join(DocumentChunkSet, Chunk.document_chunk_set_id == DocumentChunkSet.id)
+        .join(Document, DocumentChunkSet.document_id == Document.id)
         .where(
             Document.user_id == user_id,
-            DocumentIndex.index_config_id == index_config.id,
-            DocumentIndex.status == "ready",
+            DocumentChunkSet.processing_plan_id == processing_plan.id,
+            DocumentChunkSet.status == "ready",
             Chunk.search_vector.is_not(None),
             matches,
         )

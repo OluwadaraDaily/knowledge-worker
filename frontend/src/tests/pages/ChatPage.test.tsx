@@ -63,7 +63,7 @@ describe('ChatPage', () => {
 
     expect(
       await screen.findByText(
-        'Your folders are saved, but indexing has not started yet.',
+        'Your folders are saved, but document processing has not started yet.',
       ),
     ).toBeInTheDocument()
     expect(
@@ -117,7 +117,7 @@ describe('ChatPage', () => {
         method: 'POST',
         body: JSON.stringify({
           question: 'When does the private beta start?',
-          index_config_id: 'config-1',
+          processing_plan_id: 'config-1',
           top_k: 8,
         }),
       }),
