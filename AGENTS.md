@@ -53,14 +53,14 @@
 
 - If the same mistake or failure pattern recurs, add a concise rule or note to `AGENTS.md` to prevent it from happening again.
 
-## 11. Resume from local project trackers when available
+## 11. Resume from the local project tracker when available
 
-- At the start of a new implementation session, check for `personal_docs/FEATURES.md` and `personal_docs/FEATURE_ORDER_OF_IMPLEMENTATION.md`.
-- If present, read both files before coding. Use the order file to find the first eligible unchecked item and the feature file to confirm its complete scope.
+- At the start of a new implementation session, check for `personal_docs/FEATURE_ORDER_OF_IMPLEMENTATION.md`.
+- If present, read it before coding and use it as the single source of truth for what to build next: start from the first eligible unchecked item.
+- Do not use `personal_docs/FEATURES.md` to choose or track work.
 - Implement only the next meaningful reviewable chunk unless the user explicitly selects another item.
-- Update both trackers after the definition of done is met and human validation is confirmed.
-- Check a feature's **Feature complete** checkbox in `FEATURES.md` as soon as all of its required sub-features are complete and validated; apply this consistently to every subsequent feature.
-- If either file is absent, ignore it without error and continue from the repository and the user's current instructions.
+- Update the order file after the definition of done is met and human validation is confirmed.
+- If the file is absent, ignore it without error and continue from the repository and the user's current instructions.
 
 ## 12. Frontend development skill
 

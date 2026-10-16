@@ -3,7 +3,17 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def no_real_openai_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep a developer's local OPENAI_API_KEY from reaching tests or paid API calls."""
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture
