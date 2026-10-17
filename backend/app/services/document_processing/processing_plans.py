@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import select
@@ -9,9 +10,22 @@ from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
 
+HEADING_AWARE_METHOD = "heading_aware"
+DEFAULT_HEADING_AWARE_MAX_TOKENS = 800
+NAME_MAX_LENGTH = 100
+
 
 class ProcessingPlanError(ValueError):
     """Raised when a processing method or plan is invalid or unavailable."""
+
+
+@dataclass(frozen=True)
+class DefaultProcessingPlan:
+    plan: ProcessingPlan
+    chunking_method: ChunkingMethod
+    embedding_method: EmbeddingMethod
+    created: tuple[str, ...]
+    replaced_plan_name: str | None
 
 
 def validate_chunking_method(
@@ -127,9 +141,90 @@ def activate_processing_plan(session: Session, plan_id: UUID) -> ProcessingPlan:
     return plan
 
 
+def ensure_default_processing_plan(
+    session: Session, *, embedding_model: str, embedding_dimensions: int
+) -> DefaultProcessingPlan:
+    """Create or reuse the heading-aware default plan for the configured embeddings."""
+    chunking_name = f"heading-aware-{DEFAULT_HEADING_AWARE_MAX_TOKENS}"
+    embedding_name = f"{embedding_model}-{embedding_dimensions}"
+    plan_name = f"{chunking_name}--{embedding_name}"
+    validate_embedding_method(
+        name=embedding_name, model=embedding_model, dimensions=embedding_dimensions
+    )
+    if len(plan_name) > NAME_MAX_LENGTH:
+        raise ProcessingPlanError("Embedding model name is too long for a processing plan name")
+
+    created: list[str] = []
+    chunking_method = _find_by_name(session, ChunkingMethod, chunking_name)
+    if chunking_method is None:
+        chunking_method = create_chunking_method(
+            session,
+            name=chunking_name,
+            method=HEADING_AWARE_METHOD,
+            chunk_size=DEFAULT_HEADING_AWARE_MAX_TOKENS,
+            chunk_overlap=None,
+        )
+        created.append("chunking method")
+    elif (
+        chunking_method.method,
+        chunking_method.chunk_size,
+        chunking_method.chunk_overlap,
+    ) != (HEADING_AWARE_METHOD, DEFAULT_HEADING_AWARE_MAX_TOKENS, None):
+        raise ProcessingPlanError(f"Chunking method {chunking_name!r} has different settings")
+
+    embedding_method = _find_by_name(session, EmbeddingMethod, embedding_name)
+    if embedding_method is None:
+        embedding_method = create_embedding_method(
+            session, name=embedding_name, model=embedding_model, dimensions=embedding_dimensions
+        )
+        created.append("embedding method")
+    elif (embedding_method.model, embedding_method.dimensions) != (
+        embedding_model,
+        embedding_dimensions,
+    ):
+        raise ProcessingPlanError(f"Embedding method {embedding_name!r} has different settings")
+
+    plan = _find_by_name(session, ProcessingPlan, plan_name)
+    if plan is None:
+        plan = create_processing_plan(
+            session,
+            name=plan_name,
+            chunking_method_id=chunking_method.id,
+            embedding_method_id=embedding_method.id,
+        )
+        created.append("processing plan")
+    elif (plan.chunking_method_id, plan.embedding_method_id) != (
+        chunking_method.id,
+        embedding_method.id,
+    ):
+        raise ProcessingPlanError(f"Processing plan {plan_name!r} uses different methods")
+
+    active_plan = session.scalar(select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True)))
+    replaced_plan_name = None
+    if active_plan is None or active_plan.id != plan.id:
+        replaced_plan_name = active_plan.name if active_plan is not None else None
+        plan = activate_processing_plan(session, plan.id)
+
+    return DefaultProcessingPlan(
+        plan=plan,
+        chunking_method=chunking_method,
+        embedding_method=embedding_method,
+        created=tuple(created),
+        replaced_plan_name=replaced_plan_name,
+    )
+
+
+def _find_by_name[NamedModel: (ChunkingMethod, EmbeddingMethod, ProcessingPlan)](
+    session: Session, model: type[NamedModel], name: str
+) -> NamedModel | None:
+    return session.scalar(select(model).where(model.name == name))
+
+
 def _deactivate_all(session: Session) -> None:
     for plan in session.scalars(select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True))):
         plan.is_active = False
+    # Write deactivations before any activation so the one-active-plan index never sees two.
+    session.flush()
 
 
 def _commit(session: Session) -> None:

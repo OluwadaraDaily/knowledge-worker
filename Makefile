@@ -3,7 +3,8 @@ FRONTEND_DIR := frontend
 PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
-	typecheck format format-check test test-backend build db-up migrate
+	typecheck format format-check test test-backend build db-up migrate \
+	seed-processing-plan
 
 help:
 	@printf '%s\n' \
@@ -17,7 +18,8 @@ help:
 		'test           Run backend tests' \
 		'build          Build the frontend for production' \
 		'db-up          Start local services from Docker Compose' \
-		'migrate        Apply database migrations'
+		'migrate        Apply database migrations' \
+		'seed-processing-plan  Create and activate the default processing plan'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -67,3 +69,6 @@ migrate:
 		exit 1; \
 	fi
 	$(PYTHON_BIN)/alembic -c $(BACKEND_DIR)/alembic.ini upgrade head
+
+seed-processing-plan:
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.seed_processing_plan
