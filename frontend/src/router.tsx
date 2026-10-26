@@ -9,7 +9,7 @@ import { AppShell } from './components/layout/AppShell'
 import { GoogleConnectionPage } from './pages/GoogleConnectionPage'
 import { FolderSelectionPage } from './pages/FolderSelectionPage'
 import { LandingPage } from './pages/LandingPage'
-import { ChatPage } from './pages/ChatPage'
+import { AskPage } from './pages/AskPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 
 const rootRoute = createRootRoute({
@@ -34,12 +34,6 @@ const folderSelectionRoute = createRoute({
   component: FolderSelectionPage,
 })
 
-const chatRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/chat',
-  component: ChatPage,
-})
-
 // New app layout; its pages replace the standalone routes above chunk by chunk.
 const appShellRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -50,12 +44,7 @@ const appShellRoute = createRoute({
 const askRoute = createRoute({
   getParentRoute: () => appShellRoute,
   path: '/ask',
-  component: () => (
-    <PlaceholderPage
-      title="Ask"
-      description="Ask questions about your documents. The redesigned chat arrives in the next step."
-    />
-  ),
+  component: AskPage,
 })
 
 const sourcesRoute = createRoute({
@@ -84,7 +73,6 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   connectRoute,
   folderSelectionRoute,
-  chatRoute,
   appShellRoute.addChildren([askRoute, sourcesRoute, settingsRoute]),
 ])
 

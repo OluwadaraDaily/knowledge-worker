@@ -416,7 +416,7 @@ export function FolderSelectionPage() {
             {selectedFolders.length > 0 && !hasUnsavedSelection && (
               <Link
                 className="button button-primary selection-workspace-button"
-                to="/chat"
+                to="/ask"
               >
                 <span>Open workspace</span>
                 <span className="button-arrow" aria-hidden="true">

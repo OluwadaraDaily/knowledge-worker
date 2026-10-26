@@ -1,0 +1,156 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import App from '../../App'
+import { createAppRouter } from '../../router'
+
+const source = {
+  source_id: 'source-1',
+  document_id: 'document-1',
+  document_title: 'Launch notes / April 18',
+  section: 'Launch plan',
+  web_url: 'https://docs.google.com/document/d/document-1/edit',
+}
+
+const answered = {
+  status: 'answered',
+  answer: 'The private beta starts two weeks before the launch.',
+  strategy: 'hybrid',
+  citations: [
+    {
+      claim: 'The private beta starts two weeks early.',
+      source_ids: ['source-1'],
+      sources: [source],
+    },
+  ],
+  sources: [source],
+}
+
+function response(body: object, ok = true, status = 200) {
+  return Promise.resolve({ ok, status, json: async () => body })
+}
+
+const plan = () => response({ id: 'plan-1', name: 'heading-aware / 800' })
+
+async function renderAskPage(...responses: Promise<unknown>[]) {
+  const fetchMock = vi.fn()
+  for (const next of responses) fetchMock.mockReturnValueOnce(next)
+  vi.stubGlobal('fetch', fetchMock)
+  window.history.replaceState({}, '', '/ask')
+  render(<App router={createAppRouter()} />)
+  const input = await screen.findByRole('textbox', { name: 'Ask a question' })
+  return { fetchMock, input }
+}
+
+async function askReady(input: HTMLElement, text: string) {
+  await waitFor(() => expect(input).toBeEnabled())
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+describe('AskPage', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('answers with sources, clears the input, and reveals citations on demand', async () => {
+    const { fetchMock, input } = await renderAskPage(plan(), response(answered))
+
+    await askReady(input, 'When does the private beta start?')
+
+    expect(
+      await screen.findByText(
+        'The private beta starts two weeks before the launch.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', {
+        name: 'When does the private beta start?',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', {
+        name: 'Open Launch notes / April 18 in Google Docs',
+      }),
+    ).toHaveAttribute('href', source.web_url)
+    expect(input).toHaveValue('')
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:8000/api/v1/chat',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          question: 'When does the private beta start?',
+          processing_plan_id: 'plan-1',
+          top_k: 8,
+        }),
+      }),
+    )
+
+    const toggle = screen.getByRole('button', { name: 'Show citations' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(
+      screen.getByRole('button', { name: 'Hide citations' }),
+    ).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      screen.getByText('The private beta starts two weeks early.'),
+    ).toBeVisible()
+  })
+
+  it('adds a new line on Shift+Enter instead of sending', async () => {
+    const { fetchMock, input } = await renderAskPage(plan())
+    await waitFor(() => expect(input).toBeEnabled())
+
+    fireEvent.change(input, { target: { value: 'First line' } })
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the question after a failure and answers on retry', async () => {
+    const { input } = await renderAskPage(
+      plan(),
+      response({}, false, 503),
+      response({
+        ...answered,
+        status: 'insufficient_evidence',
+        citations: [],
+        sources: [],
+      }),
+    )
+
+    await askReady(input, 'What is missing?')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong while answering.',
+    )
+    expect(input).toHaveValue('What is missing?')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(
+      await screen.findByText(/couldn.t find enough in your documents/),
+    ).toBeInTheDocument()
+    expect(input).toHaveValue('')
+  })
+
+  it('explains when documents are not indexed and blocks asking', async () => {
+    const { input } = await renderAskPage(response({}, false, 404))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Your documents haven't been indexed yet.",
+    )
+    expect(
+      screen.getByRole('link', { name: 'Review folders' }),
+    ).toHaveAttribute('href', '/folders')
+    expect(input).toBeDisabled()
+  })
+
+  it('asks the user to reconnect when Google access is gone', async () => {
+    await renderAskPage(response({}, false, 401))
+
+    expect(
+      await screen.findByRole('link', { name: 'Reconnect Google' }),
+    ).toHaveAttribute('href', '/connect')
+  })
+})
