@@ -372,6 +372,51 @@ def test_google_docs_client_returns_raw_structural_content(
     assert document.body_content == ({"startIndex": 1, "paragraph": {}},)
 
 
+def test_google_docs_client_accepts_lists_keyed_by_list_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The real Docs API returns `lists` as a map; an array check rejected every doc with bullets.
+    list_definition = {"listProperties": {"nestingLevels": [{"glyphType": "DECIMAL"}]}}
+    fake_client = FakeClient(
+        FakeResponse(
+            200,
+            {
+                "documentId": "doc-1",
+                "title": "Bulleted",
+                "body": {"content": []},
+                "lists": {"kix.list-1": list_definition},
+            },
+        )
+    )
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    document = GoogleDocsClient().get_document("access-token", "doc-1")
+
+    assert document.lists == {"kix.list-1": list_definition}
+
+
+def test_google_docs_client_rejects_malformed_list_definitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = FakeClient(
+        FakeResponse(
+            200,
+            {
+                "documentId": "doc-1",
+                "title": "Bulleted",
+                "body": {"content": []},
+                "lists": {"kix.list-1": "not-a-list-definition"},
+            },
+        )
+    )
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    with pytest.raises(GoogleApiError) as error:
+        GoogleDocsClient().get_document("access-token", "doc-1")
+
+    assert error.value.kind == "malformed"
+
+
 def test_google_docs_client_accepts_an_empty_document(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

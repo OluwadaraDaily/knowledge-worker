@@ -35,14 +35,13 @@ def test_normalize_google_document_preserves_headings_paragraphs_lists_and_secti
                 }
             },
         ),
-        lists=(
-            {
-                "listId": "list-1",
+        lists={
+            "list-1": {
                 "listProperties": {
                     "nestingLevels": [{"glyphType": "DECIMAL"}, {"glyphType": "BULLET"}]
                 },
             },
-        ),
+        },
     )
 
     assert normalize_google_document(document) == (

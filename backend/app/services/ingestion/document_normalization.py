@@ -17,17 +17,12 @@ _HEADING_LEVELS = {
 def normalize_google_document(document: GoogleDocsDocument) -> str:
     """Convert Google Docs structural elements into deterministic canonical text."""
     lines: list[str] = []
-    lists_by_id = {
-        list_id: document_list
-        for document_list in document.lists
-        if isinstance(list_id := document_list.get("listId"), str)
-    }
 
     for element in document.body_content:
         if "paragraph" in element:
             paragraph = element["paragraph"]
             if isinstance(paragraph, dict):
-                line = _normalize_paragraph(paragraph, lists_by_id)
+                line = _normalize_paragraph(paragraph, document.lists)
                 if line:
                     lines.append(line)
             continue

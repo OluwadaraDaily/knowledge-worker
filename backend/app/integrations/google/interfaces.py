@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
@@ -91,7 +91,8 @@ class GoogleDocsDocument:
     document_id: str
     title: str
     body_content: tuple[dict[str, object], ...]
-    lists: tuple[dict[str, object], ...] = ()
+    # Keyed by list ID, matching the Docs API `lists` map.
+    lists: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 class GoogleDocsDocumentFetcher(Protocol):
