@@ -212,7 +212,7 @@ export function GoogleConnectionPage() {
                 {isDriveReady ? (
                   <Link
                     className="button button-dark connection-next-button"
-                    to="/folders"
+                    to="/sources/folders"
                   >
                     <span>Choose folders</span>
                     <span className="button-arrow" aria-hidden="true">

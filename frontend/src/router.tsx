@@ -7,7 +7,7 @@ import {
 
 import { AppShell } from './components/layout/AppShell'
 import { GoogleConnectionPage } from './pages/GoogleConnectionPage'
-import { FolderSelectionPage } from './pages/FolderSelectionPage'
+import { FoldersPage } from './pages/FoldersPage'
 import { LandingPage } from './pages/LandingPage'
 import { AskPage } from './pages/AskPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -29,12 +29,6 @@ const connectRoute = createRoute({
   component: GoogleConnectionPage,
 })
 
-const folderSelectionRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/folders',
-  component: FolderSelectionPage,
-})
-
 // New app layout; its pages replace the standalone routes above chunk by chunk.
 const appShellRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -54,6 +48,12 @@ const sourcesRoute = createRoute({
   component: SourcesPage,
 })
 
+const foldersRoute = createRoute({
+  getParentRoute: () => appShellRoute,
+  path: '/sources/folders',
+  component: FoldersPage,
+})
+
 const settingsRoute = createRoute({
   getParentRoute: () => appShellRoute,
   path: '/settings',
@@ -63,8 +63,12 @@ const settingsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   homeRoute,
   connectRoute,
-  folderSelectionRoute,
-  appShellRoute.addChildren([askRoute, sourcesRoute, settingsRoute]),
+  appShellRoute.addChildren([
+    askRoute,
+    sourcesRoute,
+    foldersRoute,
+    settingsRoute,
+  ]),
 ])
 
 export function createAppRouter() {

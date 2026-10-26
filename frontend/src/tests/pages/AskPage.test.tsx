@@ -142,7 +142,7 @@ describe('AskPage', () => {
     )
     expect(
       screen.getByRole('link', { name: 'Review folders' }),
-    ).toHaveAttribute('href', '/folders')
+    ).toHaveAttribute('href', '/sources/folders')
     expect(input).toBeDisabled()
   })
 
@@ -151,6 +151,6 @@ describe('AskPage', () => {
 
     expect(
       await screen.findByRole('link', { name: 'Reconnect Google' }),
-    ).toHaveAttribute('href', '/connect')
+    ).toHaveAttribute('href', '/settings')
   })
 })

@@ -65,7 +65,7 @@ describe('SourcesPage', () => {
     expect(screen.getByText('Indexed').nextSibling).toHaveTextContent('3')
     expect(
       screen.getByRole('link', { name: 'Change folders' }),
-    ).toHaveAttribute('href', '/folders')
+    ).toHaveAttribute('href', '/sources/folders')
   })
 
   it('starts a sync and follows its progress until it completes', async () => {
@@ -188,6 +188,6 @@ describe('SourcesPage', () => {
 
     expect(
       await screen.findByRole('link', { name: 'Reconnect Google' }),
-    ).toHaveAttribute('href', '/connect')
+    ).toHaveAttribute('href', '/settings')
   })
 })

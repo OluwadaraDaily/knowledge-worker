@@ -30,11 +30,11 @@ const linkClass =
 function SetupNotice({ error }: { error: ApiError | null }) {
   const action =
     error?.status === 401 ? (
-      <Link to="/connect" className={linkClass}>
+      <Link to="/settings" className={linkClass}>
         Reconnect Google
       </Link>
     ) : error?.status === 404 ? (
-      <Link to="/folders" className={linkClass}>
+      <Link to="/sources/folders" className={linkClass}>
         Review folders
       </Link>
     ) : null

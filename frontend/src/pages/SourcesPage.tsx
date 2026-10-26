@@ -65,7 +65,7 @@ export function SourcesPage() {
           className="m-0 flex flex-wrap gap-x-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
         >
           Reconnect Google to manage your sources.
-          <Link to="/connect" className={linkClass}>
+          <Link to="/settings" className={linkClass}>
             Reconnect Google
           </Link>
         </p>
@@ -97,7 +97,7 @@ export function SourcesPage() {
               >
                 Folders
               </h2>
-              <Link to="/folders" className={linkClass}>
+              <Link to="/sources/folders" className={linkClass}>
                 {hasFolders ? 'Change folders' : 'Choose folders'}
               </Link>
             </div>
