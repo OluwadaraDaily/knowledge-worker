@@ -4,37 +4,37 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Raw palette: teal accent on teal-tinted greys, tuned separately per theme. */
+/* Raw palette: indigo accent on blue-tinted greys, tuned separately per theme. */
 :root {
   color-scheme: light;
   --c-bg: #ffffff;
-  --c-sidebar: #f4f7f7;
+  --c-sidebar: #f5f6fa;
   --c-surface: #ffffff;
-  --c-hover: #e9efef;
-  --c-border: #dfe6e6;
-  --c-text: #132224;
-  --c-muted: #4b5c5e;
-  --c-subtle: #5f7173;
-  --c-accent: #0f766e;
-  --c-accent-hover: #115e59;
+  --c-hover: #eceef6;
+  --c-border: #e0e3ee;
+  --c-text: #141a2e;
+  --c-muted: #4b5368;
+  --c-subtle: #5f6780;
+  --c-accent: #4f46e5;
+  --c-accent-hover: #4338ca;
   --c-accent-fg: #ffffff;
-  --c-accent-soft: #e3f2f0;
+  --c-accent-soft: #eef0fe;
 }
 
 :root.dark {
   color-scheme: dark;
-  --c-bg: #121a1b;
-  --c-sidebar: #0d1314;
-  --c-surface: #182223;
-  --c-hover: #1f2b2c;
-  --c-border: #263334;
-  --c-text: #e5eded;
-  --c-muted: #a1b1b2;
-  --c-subtle: #7f9192;
-  --c-accent: #2dd4bf;
-  --c-accent-hover: #5eead4;
-  --c-accent-fg: #04201d;
-  --c-accent-soft: #123330;
+  --c-bg: #12141c;
+  --c-sidebar: #0d0f15;
+  --c-surface: #181b25;
+  --c-hover: #20232f;
+  --c-border: #2a2e3c;
+  --c-text: #e6e8f0;
+  --c-muted: #a3a9bb;
+  --c-subtle: #80879b;
+  --c-accent: #818cf8;
+  --c-accent-hover: #a5b4fc;
+  --c-accent-fg: #0f1033;
+  --c-accent-soft: #1f2142;
 }
 
 @theme inline {
