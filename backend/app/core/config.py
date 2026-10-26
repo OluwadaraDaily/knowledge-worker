@@ -1,8 +1,11 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
@@ -26,6 +29,8 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=1536, gt=0)
     chat_model: str = "gpt-4.1-mini"
+    # Empty disables file logging (tests do this); console logging is always on.
+    log_file: str = str(BACKEND_DIR / "logs" / "app.log")
     oauth_scopes: list[str] = [
         "openid",
         "email",

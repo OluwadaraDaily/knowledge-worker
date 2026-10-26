@@ -1,7 +1,11 @@
+import os
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+
+# Before app imports: tests must never write to the developer's log file.
+os.environ["LOG_FILE"] = ""
 
 from app.core.config import get_settings
 from app.main import create_app

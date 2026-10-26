@@ -1,26 +1,64 @@
-from fastapi import FastAPI
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from uuid import uuid4
+
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.errors.google import google_api_error_handler, google_credential_error_handler
 from app.api.router import api_router
 from app.core.config import get_settings
+from app.core.logging import configure_logging, request_id
 from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import GoogleCredentialError
 
+logger = logging.getLogger("app.http")
+
+
+async def log_request(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Give each request an ID that every log line it causes carries, and time it."""
+    # Generated server-side, never read from the client, so log lines cannot be forged.
+    current_id = uuid4().hex[:8]
+    token = request_id.set(current_id)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("%s %s failed", request.method, request.url.path)
+        raise
+    else:
+        logger.info(
+            "%s %s -> %d in %.0fms",
+            request.method,
+            request.url.path,
+            response.status_code,
+            (time.perf_counter() - started) * 1000,
+        )
+        response.headers["X-Request-ID"] = current_id
+        return response
+    finally:
+        request_id.reset(token)
+
 
 def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.log_file)
     application = FastAPI(
         title="Private Knowledge Worker API",
         version="0.1.0",
     )
-    settings = get_settings()
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[str(origin).rstrip("/") for origin in settings.cors_origins],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-Request-ID"],
     )
+    application.middleware("http")(log_request)
     application.add_exception_handler(GoogleApiError, google_api_error_handler)
     application.add_exception_handler(GoogleCredentialError, google_credential_error_handler)
     application.include_router(api_router, prefix="/api/v1")
