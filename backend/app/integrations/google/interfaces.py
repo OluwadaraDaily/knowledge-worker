@@ -75,8 +75,16 @@ class GoogleDriveFileLister(Protocol):
         """Return one page of owned Google Docs metadata."""
 
 
+class GoogleDriveChangeTokenReader(Protocol):
+    """Application-facing contract for Drive's change-feed bookmark."""
+
+    def get_start_page_token(self, access_token: str) -> str:
+        """Return the token marking "now" in the user's Drive change feed."""
+
+
 class GoogleDriveGateway(
     GoogleDriveVerifier,
+    GoogleDriveChangeTokenReader,
     GoogleDriveFolderLister,
     GoogleDriveFileLister,
     Protocol,

@@ -10,6 +10,7 @@ from app.integrations.google.interfaces import (
 
 GOOGLE_DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
 GOOGLE_DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
+GOOGLE_DRIVE_START_PAGE_TOKEN_URL = "https://www.googleapis.com/drive/v3/changes/startPageToken"
 GOOGLE_DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 GOOGLE_DRIVE_FOLDER_QUERY = f"mimeType = '{GOOGLE_DRIVE_FOLDER_MIME_TYPE}' and trashed = false"
 GOOGLE_DRIVE_FOLDER_FIELDS = "nextPageToken,files(id,name,mimeType,parents,ownedByMe,trashed)"
@@ -34,6 +35,15 @@ class GoogleDriveClient:
             GOOGLE_DRIVE_ABOUT_URL,
             params={"fields": "user"},
         )
+
+    def get_start_page_token(self, access_token: str) -> str:
+        payload = self._api_client.get_json(
+            access_token, GOOGLE_DRIVE_START_PAGE_TOKEN_URL, params={}
+        )
+        token = payload.get("startPageToken") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise GoogleApiError("Google Drive returned an invalid change token", kind="malformed")
+        return token
 
     def list_folders(
         self,

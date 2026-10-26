@@ -13,6 +13,7 @@ from app.integrations.google.drive import GoogleDriveClient
 from app.integrations.google.interfaces import (
     GoogleDocsDocument,
     GoogleDocsDocumentFetcher,
+    GoogleDriveChangeTokenReader,
     GoogleDriveFile,
     GoogleDriveFileLister,
     GoogleDriveFilePage,
@@ -63,6 +64,22 @@ def verify_google_drive_connection(
         settings,
         connection,
         client.verify_access,
+    )
+
+
+def fetch_drive_start_page_token(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    drive_client: GoogleDriveChangeTokenReader | None = None,
+) -> str:
+    """Return the Drive change-feed token marking the current point in time."""
+    client = drive_client if drive_client is not None else GoogleDriveClient()
+    return _run_with_google_access_token(
+        session,
+        settings,
+        connection,
+        client.get_start_page_token,
     )
 
 

@@ -13,6 +13,7 @@ from app.integrations.google.drive import (
     GOOGLE_DRIVE_FILES_URL,
     GOOGLE_DRIVE_FOLDER_FIELDS,
     GOOGLE_DRIVE_FOLDER_QUERY,
+    GOOGLE_DRIVE_START_PAGE_TOKEN_URL,
     GoogleDriveClient,
 )
 from app.integrations.google.interfaces import (
@@ -428,3 +429,25 @@ def test_google_docs_client_accepts_an_empty_document(
     document = GoogleDocsClient().get_document("access-token", "doc-1")
 
     assert document.body_content == ()
+
+
+def test_drive_client_returns_the_change_feed_start_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = FakeClient(FakeResponse(200, {"startPageToken": "4521"}))
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    assert GoogleDriveClient().get_start_page_token("access-token") == "4521"
+    assert fake_client.url == GOOGLE_DRIVE_START_PAGE_TOKEN_URL
+
+
+@pytest.mark.parametrize("payload", [{}, {"startPageToken": ""}, {"startPageToken": 7}, []])
+def test_drive_client_rejects_a_malformed_change_token(
+    monkeypatch: pytest.MonkeyPatch, payload: object
+) -> None:
+    monkeypatch.setattr(httpx, "Client", lambda timeout: FakeClient(FakeResponse(200, payload)))
+
+    with pytest.raises(GoogleApiError) as error:
+        GoogleDriveClient().get_start_page_token("access-token")
+
+    assert error.value.kind == "malformed"

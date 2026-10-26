@@ -14,6 +14,8 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_state import SyncState
+from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveFile
 from app.services.document_processing.chunking import FixedTokenChunker
 from app.services.document_processing.embeddings import EmbeddingProvider
@@ -35,18 +37,25 @@ class FakeSession:
         self.scalar_values = scalar_values
         self.commits = 0
         self.rollbacks = 0
+        self.added: list[object] = []
 
     def scalar(self, _statement: object) -> object:
         return self.scalar_values.pop(0)
 
-    def add(self, _value: object) -> None:
-        pass
+    def add(self, value: object) -> None:
+        self.added.append(value)
 
     def commit(self) -> None:
         self.commits += 1
 
     def rollback(self) -> None:
         self.rollbacks += 1
+
+
+@pytest.fixture(autouse=True)
+def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests off the real Drive token call; token tests override this."""
+    monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
 
 
 class FakeProvider:
@@ -392,3 +401,101 @@ def test_initial_sync_records_fatal_configuration_failure(
     assert result.status == FAILED
     assert result.error_message == "The synchronization run could not be completed"
     assert "configuration unavailable" not in (result.error_message or "")
+
+
+def _empty_sync(
+    monkeypatch: pytest.MonkeyPatch,
+    session: FakeSession,
+    connection: GoogleConnection,
+    *,
+    complete: bool = True,
+) -> SyncRun:
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+    monkeypatch.setattr(full_sync, "create_sync_run", lambda _session, _user_id: run)
+    monkeypatch.setattr(full_sync, "list_selected_folders", lambda *_args: [])
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult((), complete=complete),
+    )
+    return run_initial_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+
+def test_completed_sync_saves_the_change_token_for_incremental_syncs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    session = FakeSession([None])  # no sync state yet
+    monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: "token-42")
+
+    result = _empty_sync(monkeypatch, session, connection)
+
+    assert result.status == COMPLETED
+    [state] = [item for item in session.added if isinstance(item, SyncState)]
+    assert state.change_page_token == "token-42"
+    assert state.google_connection_id == connection.id
+    assert state.user_id == connection.user_id
+    assert state.last_synced_at is not None
+
+
+def test_completed_sync_replaces_an_older_change_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    state = SyncState(
+        user_id=connection.user_id, google_connection_id=connection.id, change_page_token="old"
+    )
+    session = FakeSession([state])
+    monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: "new")
+
+    _empty_sync(monkeypatch, session, connection)
+
+    assert state.change_page_token == "new"
+    assert session.added == []
+
+
+def test_partial_sync_keeps_the_previous_change_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    session = FakeSession([])  # a state lookup would fail: nothing may be saved
+    monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: "token-42")
+
+    result = _empty_sync(monkeypatch, session, connection, complete=False)
+
+    assert result.status == PARTIALLY_FAILED
+    assert session.added == []
+
+
+def test_sync_still_completes_when_the_change_token_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    connection = _connection()
+    session = FakeSession([])
+
+    def unavailable(*_args: object) -> str:
+        raise GoogleApiError("Google API request failed", kind="transient")
+
+    monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", unavailable)
+
+    result = _empty_sync(monkeypatch, session, connection)
+
+    assert result.status == COMPLETED
+    assert session.added == []
+    assert "Could not fetch the Drive change token: GoogleApiError" in caplog.text
