@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Float, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -50,7 +50,7 @@ def search_by_vector(
     if len(query_vector) != processing_plan.embedding_method.dimensions:
         raise ValueError("Embedding provider returned an unexpected vector dimension")
 
-    distance = Chunk.embedding.op("<=>")(list(query_vector)).label("distance")
+    distance = Chunk.embedding.op("<=>", return_type=Float)(list(query_vector)).label("distance")
     statement = (
         select(Chunk, Document, distance)
         .join(DocumentChunkSet, Chunk.document_chunk_set_id == DocumentChunkSet.id)

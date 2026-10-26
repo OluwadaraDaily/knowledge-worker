@@ -1,0 +1,118 @@
+"""Integration checks against the migrated isolated test database.
+
+Skipped when TEST_DATABASE_URL is unset or unreachable (for example in CI without
+PostgreSQL). Every test runs inside a transaction that is always rolled back.
+"""
+
+from collections.abc import Iterator
+
+import pytest
+from sqlalchemy import inspect
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from app.db.models.document import Document
+from app.db.models.processing_plan import ProcessingPlan
+from app.db.models.user import User
+from app.db.session import get_test_engine
+from app.services.document_processing.chunking import HeadingAwareChunker
+from app.services.document_processing.document_processing import create_document_chunk_set
+from app.services.document_processing.processing_plans import ensure_default_processing_plan
+from app.services.retrieval.hybrid_retrieval import search_hybrid
+from app.services.retrieval.keyword_retrieval import search_by_keyword
+from app.services.retrieval.vector_retrieval import search_by_vector
+
+CONTENT = "# Planets\nMars has red dust storms.\n\n# Oceans\nCoral reefs shelter fish."
+
+
+class TopicProvider:
+    """Deterministic embeddings: planet text and ocean text point in different directions."""
+
+    model = "integration-test-model"
+    dimensions = 3
+
+    def embed(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
+        return tuple(
+            (1.0, 0.0, 0.0) if "mars" in text.lower() else (0.0, 1.0, 0.0) for text in texts
+        )
+
+
+@pytest.fixture
+def session() -> Iterator[Session]:
+    try:
+        engine = get_test_engine()
+        connection = engine.connect()
+    except (RuntimeError, OperationalError):
+        pytest.skip("Isolated test database is not configured or not reachable")
+    transaction = connection.begin()
+    if not inspect(connection).has_table("chunks"):
+        transaction.rollback()
+        connection.close()
+        engine.dispose()
+        pytest.skip("Isolated test database is not migrated")
+
+    db_session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        yield db_session
+    finally:
+        db_session.close()
+        transaction.rollback()
+        connection.close()
+        engine.dispose()
+
+
+def _indexed_document(session: Session) -> tuple[User, ProcessingPlan]:
+    provider = TopicProvider()
+    plan = ensure_default_processing_plan(
+        session, embedding_model=provider.model, embedding_dimensions=provider.dimensions
+    ).plan
+    user = User(email="integration@example.com")
+    session.add(user)
+    session.flush()
+    document = Document(
+        user_id=user.id,
+        google_file_id="integration-doc",
+        title="Integration document",
+        mime_type="application/vnd.google-apps.document",
+    )
+    session.add(document)
+    session.flush()
+
+    chunk_set, chunks = create_document_chunk_set(
+        session, document, CONTENT, "integration-hash", plan, HeadingAwareChunker(), provider
+    )
+
+    assert chunk_set.status == "ready"
+    assert len(chunks) == 2
+    assert all(chunk.embedding is not None for chunk in chunks)
+    return user, plan
+
+
+def test_chunks_are_persisted_with_generated_search_vectors_and_embeddings(
+    session: Session,
+) -> None:
+    _indexed_document(session)
+
+
+def test_vector_search_ranks_the_semantically_closest_chunk_first(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    results = search_by_vector(session, user.id, "mars", plan, TopicProvider(), top_k=2)
+
+    assert [result.heading for result in results] == ["Planets", "Oceans"]
+
+
+def test_keyword_search_matches_generated_search_vector(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    results = search_by_keyword(session, user.id, "coral", plan, top_k=5)
+
+    assert [result.heading for result in results] == ["Oceans"]
+
+
+def test_hybrid_search_combines_vector_and_keyword_results(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    results = search_hybrid(session, user.id, "mars", plan, TopicProvider(), top_k=2)
+
+    assert results[0].heading == "Planets"
