@@ -1,9 +1,11 @@
 """Integration checks against the migrated isolated test database.
 
-Skipped when TEST_DATABASE_URL is unset or unreachable (for example in CI without
-PostgreSQL). Every test runs inside a transaction that is always rolled back.
+Skipped locally when TEST_DATABASE_URL is unset, unreachable, or unmigrated; in CI
+these are failures, so the checks can never silently stop running. Every test runs
+inside a transaction that is always rolled back.
 """
 
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -37,19 +39,25 @@ class TopicProvider:
         )
 
 
+def _skip_or_fail(reason: str) -> None:
+    if os.environ.get("CI"):
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 @pytest.fixture
 def session() -> Iterator[Session]:
     try:
         engine = get_test_engine()
         connection = engine.connect()
     except (RuntimeError, OperationalError):
-        pytest.skip("Isolated test database is not configured or not reachable")
+        _skip_or_fail("Isolated test database is not configured or not reachable")
     transaction = connection.begin()
     if not inspect(connection).has_table("chunks"):
         transaction.rollback()
         connection.close()
         engine.dispose()
-        pytest.skip("Isolated test database is not migrated")
+        _skip_or_fail("Isolated test database is not migrated")
 
     db_session = Session(bind=connection, join_transaction_mode="create_savepoint")
     try:

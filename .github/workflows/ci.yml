@@ -16,6 +16,22 @@ jobs:
   backend:
     name: Backend checks
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: pkw
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: private_knowledge_worker_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pkw"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://pkw:ci-only@127.0.0.1:5432/private_knowledge_worker_test
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -42,6 +58,9 @@ jobs:
 
       - name: Check Python types
         run: uv run --directory backend mypy
+
+      - name: Migrate test database
+        run: DATABASE_URL="$TEST_DATABASE_URL" uv run --directory backend alembic upgrade head
 
       - name: Run backend tests
         run: uv run --directory backend pytest
