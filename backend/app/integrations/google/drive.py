@@ -2,6 +2,8 @@ from datetime import datetime
 
 from app.integrations.google.client import GoogleApiClient, GoogleApiError
 from app.integrations.google.interfaces import (
+    GoogleDriveChange,
+    GoogleDriveChangePage,
     GoogleDriveFile,
     GoogleDriveFilePage,
     GoogleDriveFolder,
@@ -11,6 +13,11 @@ from app.integrations.google.interfaces import (
 GOOGLE_DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
 GOOGLE_DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
 GOOGLE_DRIVE_START_PAGE_TOKEN_URL = "https://www.googleapis.com/drive/v3/changes/startPageToken"
+GOOGLE_DRIVE_CHANGES_URL = "https://www.googleapis.com/drive/v3/changes"
+GOOGLE_DRIVE_CHANGE_FIELDS = (
+    "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,"
+    "parents,ownedByMe,trashed,shared,createdTime,modifiedTime,version,webViewLink))"
+)
 GOOGLE_DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 GOOGLE_DRIVE_FOLDER_QUERY = f"mimeType = '{GOOGLE_DRIVE_FOLDER_MIME_TYPE}' and trashed = false"
 GOOGLE_DRIVE_FOLDER_FIELDS = "nextPageToken,files(id,name,mimeType,parents,ownedByMe,trashed)"
@@ -44,6 +51,20 @@ class GoogleDriveClient:
         if not isinstance(token, str) or not token:
             raise GoogleApiError("Google Drive returned an invalid change token", kind="malformed")
         return token
+
+    def list_changes(self, access_token: str, page_token: str) -> GoogleDriveChangePage:
+        payload = self._api_client.get_json(
+            access_token,
+            GOOGLE_DRIVE_CHANGES_URL,
+            params={
+                "pageToken": page_token,
+                "fields": GOOGLE_DRIVE_CHANGE_FIELDS,
+                "includeRemoved": "true",
+                "spaces": "drive",
+                "pageSize": "100",
+            },
+        )
+        return _parse_change_page(payload)
 
     def list_folders(
         self,
@@ -172,61 +193,87 @@ def _parse_document_page(payload: object) -> GoogleDriveFilePage:
             raise GoogleApiError(
                 "Google Drive returned invalid document metadata", kind="malformed"
             )
-        file_id = raw_file.get("id")
-        name = raw_file.get("name")
-        if (
-            not isinstance(file_id, str)
-            or not isinstance(name, str)
-            or raw_file.get("mimeType") != GOOGLE_DOC_MIME_TYPE
-        ):
+        if raw_file.get("mimeType") != GOOGLE_DOC_MIME_TYPE:
             raise GoogleApiError(
                 "Google Drive returned invalid document metadata", kind="malformed"
             )
+        file_id = raw_file.get("id")
         if file_id in seen_file_ids:
             continue
-        seen_file_ids.add(file_id)
-        if (
-            raw_file.get("ownedByMe") is not True
-            or raw_file.get("shared", False) is True
-            or raw_file.get("trashed", False) is not False
-        ):
-            continue
-        raw_parents = raw_file.get("parents", [])
-        if not isinstance(raw_parents, list) or not all(
-            isinstance(parent, str) for parent in raw_parents
-        ):
-            raise GoogleApiError(
-                "Google Drive returned invalid document metadata", kind="malformed"
-            )
-        created_at = _parse_drive_timestamp(raw_file.get("createdTime"))
-        modified_at = _parse_drive_timestamp(raw_file.get("modifiedTime"))
-        web_url = raw_file.get("webViewLink")
-        if web_url is not None and not isinstance(web_url, str):
-            raise GoogleApiError(
-                "Google Drive returned invalid document metadata", kind="malformed"
-            )
-        version = raw_file.get("version")
-        if version is not None and not isinstance(version, str):
-            raise GoogleApiError(
-                "Google Drive returned invalid document metadata", kind="malformed"
-            )
-        files.append(
-            GoogleDriveFile(
-                id=file_id,
-                name=name,
-                mime_type=GOOGLE_DOC_MIME_TYPE,
-                parents=tuple(raw_parents),
-                created_at=created_at,
-                modified_at=modified_at,
-                web_url=web_url,
-                version=version,
-            )
-        )
+        parsed = _parse_document_file(raw_file)
+        seen_file_ids.add(str(file_id))
+        if parsed is not None:
+            files.append(parsed)
 
     next_page_token = payload.get("nextPageToken")
     if next_page_token is not None and not isinstance(next_page_token, str):
         raise GoogleApiError("Google Drive returned an invalid document response", kind="malformed")
     return GoogleDriveFilePage(files=tuple(files), next_page_token=next_page_token or None)
+
+
+def _parse_document_file(raw_file: dict[str, object]) -> GoogleDriveFile | None:
+    """Parse one Doc's metadata; None when it is not owned, is shared, or is trashed."""
+    file_id = raw_file.get("id")
+    name = raw_file.get("name")
+    if not isinstance(file_id, str) or not isinstance(name, str):
+        raise GoogleApiError("Google Drive returned invalid document metadata", kind="malformed")
+    if (
+        raw_file.get("ownedByMe") is not True
+        or raw_file.get("shared", False) is True
+        or raw_file.get("trashed", False) is not False
+    ):
+        return None
+    raw_parents = raw_file.get("parents", [])
+    if not isinstance(raw_parents, list) or not all(
+        isinstance(parent, str) for parent in raw_parents
+    ):
+        raise GoogleApiError("Google Drive returned invalid document metadata", kind="malformed")
+    web_url = raw_file.get("webViewLink")
+    version = raw_file.get("version")
+    if (web_url is not None and not isinstance(web_url, str)) or (
+        version is not None and not isinstance(version, str)
+    ):
+        raise GoogleApiError("Google Drive returned invalid document metadata", kind="malformed")
+    return GoogleDriveFile(
+        id=file_id,
+        name=name,
+        mime_type=GOOGLE_DOC_MIME_TYPE,
+        parents=tuple(raw_parents),
+        created_at=_parse_drive_timestamp(raw_file.get("createdTime")),
+        modified_at=_parse_drive_timestamp(raw_file.get("modifiedTime")),
+        web_url=web_url,
+        version=version,
+    )
+
+
+def _parse_change_page(payload: object) -> GoogleDriveChangePage:
+    if not isinstance(payload, dict) or not isinstance(payload.get("changes"), list):
+        raise GoogleApiError("Google Drive returned an invalid change response", kind="malformed")
+    changes: list[GoogleDriveChange] = []
+    for raw_change in payload["changes"]:
+        if not isinstance(raw_change, dict) or not isinstance(raw_change.get("fileId"), str):
+            raise GoogleApiError("Google Drive returned an invalid change", kind="malformed")
+        raw_file = raw_change.get("file")
+        file = (
+            _parse_document_file(raw_file)
+            if raw_change.get("removed") is not True
+            and isinstance(raw_file, dict)
+            and raw_file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
+            else None
+        )
+        changes.append(GoogleDriveChange(file_id=raw_change["fileId"], file=file))
+    tokens = (payload.get("nextPageToken"), payload.get("newStartPageToken"))
+    if any(token is not None and not isinstance(token, str) for token in tokens):
+        raise GoogleApiError("Google Drive returned an invalid change response", kind="malformed")
+    next_page_token, new_start_page_token = tokens
+    if not next_page_token and not new_start_page_token:
+        # The last page must carry the next bookmark; without it nothing can advance.
+        raise GoogleApiError("Google Drive returned an invalid change response", kind="malformed")
+    return GoogleDriveChangePage(
+        changes=tuple(changes),
+        next_page_token=next_page_token or None,
+        new_start_page_token=new_start_page_token or None,
+    )
 
 
 def _parse_drive_timestamp(value: object) -> datetime | None:

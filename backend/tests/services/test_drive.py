@@ -8,6 +8,7 @@ from app.integrations.google.client import GoogleApiError
 from app.integrations.google.docs import GOOGLE_DOCS_DOCUMENTS_URL, GoogleDocsClient
 from app.integrations.google.drive import (
     GOOGLE_DRIVE_ABOUT_URL,
+    GOOGLE_DRIVE_CHANGES_URL,
     GOOGLE_DRIVE_DOCUMENT_FIELDS,
     GOOGLE_DRIVE_DOCUMENT_QUERY,
     GOOGLE_DRIVE_FILES_URL,
@@ -449,5 +450,72 @@ def test_drive_client_rejects_a_malformed_change_token(
 
     with pytest.raises(GoogleApiError) as error:
         GoogleDriveClient().get_start_page_token("access-token")
+
+    assert error.value.kind == "malformed"
+
+
+def _doc(file_id: str, **overrides: object) -> dict[str, object]:
+    return {
+        "id": file_id,
+        "name": file_id,
+        "mimeType": "application/vnd.google-apps.document",
+        "parents": ["folder"],
+        "ownedByMe": True,
+        **overrides,
+    }
+
+
+def test_drive_client_reads_the_change_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_client = FakeClient(
+        FakeResponse(
+            200,
+            {
+                "newStartPageToken": "next-bookmark",
+                "changes": [
+                    {"fileId": "edited", "file": _doc("edited")},
+                    {"fileId": "deleted", "removed": True},
+                    {"fileId": "binned", "file": _doc("binned", trashed=True)},
+                    {
+                        "fileId": "a-folder",
+                        "file": {
+                            "id": "a-folder",
+                            "mimeType": "application/vnd.google-apps.folder",
+                        },
+                    },
+                ],
+            },
+        )
+    )
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    page = GoogleDriveClient().list_changes("access-token", "bookmark")
+
+    assert fake_client.url == GOOGLE_DRIVE_CHANGES_URL
+    assert fake_client.params is not None and fake_client.params["pageToken"] == "bookmark"
+    assert [(change.file_id, change.file is not None) for change in page.changes] == [
+        ("edited", True),
+        ("deleted", False),
+        ("binned", False),
+        ("a-folder", False),
+    ]
+    assert page.new_start_page_token == "next-bookmark"
+    assert page.next_page_token is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"changes": []},  # neither a next page nor a new bookmark
+        {"changes": "nope", "newStartPageToken": "t"},
+        {"changes": [{"removed": True}], "newStartPageToken": "t"},
+    ],
+)
+def test_drive_client_rejects_a_malformed_change_feed(
+    monkeypatch: pytest.MonkeyPatch, payload: object
+) -> None:
+    monkeypatch.setattr(httpx, "Client", lambda timeout: FakeClient(FakeResponse(200, payload)))
+
+    with pytest.raises(GoogleApiError) as error:
+        GoogleDriveClient().list_changes("access-token", "bookmark")
 
     assert error.value.kind == "malformed"

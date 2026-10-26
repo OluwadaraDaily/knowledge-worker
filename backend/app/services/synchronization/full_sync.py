@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
@@ -12,6 +13,7 @@ from app.db.models.document import Document
 from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.document_content import DocumentContent
 from app.db.models.google_connection import GoogleConnection
+from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
 from app.db.models.sync_state import SyncState
@@ -23,12 +25,20 @@ from app.services.document_processing.chunking import FixedTokenChunker, Heading
 from app.services.document_processing.document_processing import create_document_chunk_set
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.processing_plans import get_active_processing_plan
-from app.services.google_drive.document_discovery import discover_selected_google_docs
+from app.services.google_drive.document_discovery import (
+    discover_selected_google_docs,
+    is_in_selected_folders,
+)
 from app.services.google_drive.folder_selection import list_selected_folders
-from app.services.google_drive.google_connections import fetch_drive_start_page_token
+from app.services.google_drive.google_connections import (
+    fetch_drive_start_page_token,
+    list_all_drive_changes,
+    list_all_google_drive_folders,
+)
 from app.services.ingestion.document_ingestion import ingest_google_document
 
 INITIAL_SYNC: Final = "initial"
+INCREMENTAL_SYNC: Final = "incremental"
 PENDING: Final = "pending"
 RUNNING: Final = "running"
 COMPLETED: Final = "completed"
@@ -313,40 +323,144 @@ def run_initial_sync(
                 change_token=change_token,
             )
 
-        processing_plan = get_active_processing_plan(session)
-        chunker = _chunker_for(processing_plan)
-        folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
-
-        for drive_file in discovery.files:
-            result = _sync_document(
-                session,
-                settings,
-                connection,
-                drive_file,
-                folder_names,
-                processing_plan,
-                chunker,
-                provider,
-            )
-            if result.ingested:
-                run.documents_ingested += 1
-            if result.status == "indexed":
-                run.documents_indexed += 1
-            elif result.status == "skipped":
-                run.documents_skipped += 1
-            else:
-                run.documents_failed += 1
-            _mark_progress(session, run)
+        _process_documents(
+            session, settings, connection, provider, run, discovery.files, selected_folders
+        )
 
         if run.documents_failed or not discovery.complete:
             message = discovery.warning or "One or more documents could not be synchronized"
             return _finish(session, run, PARTIALLY_FAILED, message)
         return _finish(session, run, COMPLETED, connection=connection, change_token=change_token)
     except Exception:
-        logger.exception("Sync run %s failed", run.id)
-        session.rollback()
-        run.status = FAILED
-        run.error_message = "The synchronization run could not be completed"
-        run.completed_at = datetime.now(UTC)
-        session.commit()
-        return run
+        return _fail(session, run)
+
+
+def run_sync(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    provider: EmbeddingProvider,
+    run: SyncRun,
+) -> SyncRun:
+    """Sync only Drive changes when a bookmark exists; otherwise do a full sync."""
+    state = session.scalar(select(SyncState).where(SyncState.google_connection_id == connection.id))
+    if state is None or not state.change_page_token:
+        return run_initial_sync(session, settings, connection, provider, run)
+    return run_incremental_sync(session, settings, connection, provider, run, state)
+
+
+def run_incremental_sync(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    provider: EmbeddingProvider,
+    run: SyncRun,
+    state: SyncState,
+) -> SyncRun:
+    """Process Docs changed since the saved bookmark inside the selected folders."""
+    start_token = state.change_page_token
+    if start_token is None:
+        raise ValueError("Incremental sync requires a saved change token")
+    run.status = RUNNING
+    run.sync_type = INCREMENTAL_SYNC
+    run.started_at = datetime.now(UTC)
+    session.commit()
+    logger.info("Incremental sync run %s started", run.id)
+
+    try:
+        try:
+            changes, next_token = list_all_drive_changes(session, settings, connection, start_token)
+        except GoogleApiError as error:
+            # Expired or invalid bookmark (or a broken feed): a full sync is always correct.
+            logger.warning(
+                "Drive change feed unavailable (kind=%s); falling back to a full sync",
+                error.kind,
+            )
+            run.sync_type = INITIAL_SYNC
+            return run_initial_sync(session, settings, connection, provider, run)
+
+        selected_folders = list_selected_folders(session, connection.user_id)
+        selected_folder_ids = {
+            folder.google_folder_id for folder in selected_folders if folder.enabled
+        }
+        # The feed can list one file several times; the last entry is its current state.
+        latest = {change.file_id: change.file for change in changes}
+        candidates = [file for file in latest.values() if file is not None]
+        if candidates and selected_folder_ids:
+            folder_parents = {
+                folder.id: folder.parents
+                for folder in list_all_google_drive_folders(session, settings, connection)
+            }
+            files = [
+                file
+                for file in candidates
+                if is_in_selected_folders(file, selected_folder_ids, folder_parents)
+            ]
+        else:
+            files = []
+        run.documents_discovered = len(files)
+        _mark_progress(session, run)
+        logger.info(
+            "Change feed listed %d files; %d are Docs in selected folders "
+            "(removals and moves out of scope are not handled yet)",
+            len(latest),
+            len(files),
+        )
+
+        if files:
+            _process_documents(
+                session, settings, connection, provider, run, files, selected_folders
+            )
+        if run.documents_failed:
+            # Keep the old bookmark so the failed documents are retried next time.
+            return _finish(
+                session, run, PARTIALLY_FAILED, "One or more documents could not be synchronized"
+            )
+        return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
+    except Exception:
+        return _fail(session, run)
+
+
+def _process_documents(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    provider: EmbeddingProvider,
+    run: SyncRun,
+    files: Sequence[GoogleDriveFile],
+    selected_folders: Sequence[IndexedFolder],
+) -> None:
+    """Ingest and index each file, committing run counters after every document."""
+    processing_plan = get_active_processing_plan(session)
+    chunker = _chunker_for(processing_plan)
+    folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
+    for drive_file in files:
+        result = _sync_document(
+            session,
+            settings,
+            connection,
+            drive_file,
+            folder_names,
+            processing_plan,
+            chunker,
+            provider,
+        )
+        if result.ingested:
+            run.documents_ingested += 1
+        if result.status == "indexed":
+            run.documents_indexed += 1
+        elif result.status == "skipped":
+            run.documents_skipped += 1
+        else:
+            run.documents_failed += 1
+        _mark_progress(session, run)
+
+
+def _fail(session: Session, run: SyncRun) -> SyncRun:
+    logger.exception("Sync run %s failed", run.id)
+    session.rollback()
+    run.status = FAILED
+    run.error_message = "The synchronization run could not be completed"
+    run.completed_at = datetime.now(UTC)
+    session.commit()
+    return run

@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db.models.indexed_folder import IndexedFolder
+from app.db.models.sync_state import SyncState
 from app.integrations.google.interfaces import GoogleDriveFolder
 
 
@@ -40,6 +41,13 @@ def replace_selected_folders(
             continue
         folder.name = requested_name
         folder.enabled = True
+
+    if requested:
+        # New folders hold Docs the change feed will never report, so the next sync
+        # must be a full one: drop the incremental bookmark in the same commit.
+        session.execute(
+            update(SyncState).where(SyncState.user_id == user_id).values(change_page_token=None)
+        )
 
     for google_folder_id, name in requested.items():
         session.add(

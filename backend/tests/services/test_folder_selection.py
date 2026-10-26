@@ -31,7 +31,11 @@ class SelectionSession:
         self.folders = folders
         self.added: list[IndexedFolder] = []
         self.deleted: list[IndexedFolder] = []
+        self.executed: list[object] = []
         self.commits = 0
+
+    def execute(self, statement: object) -> None:
+        self.executed.append(statement)
 
     def scalars(self, _statement: object) -> ScalarResult:
         return ScalarResult(self.folders)
@@ -67,6 +71,20 @@ def test_replace_selected_folders_updates_adds_and_removes_sources() -> None:
     assert session.deleted == [remove]
     assert [folder.google_folder_id for folder in session.added] == ["new"]
     assert session.commits == 1
+    # Adding a folder clears the incremental bookmark so the next sync is full.
+    [clear_token] = session.executed
+    assert "UPDATE sync_states SET change_page_token" in str(clear_token)
+
+
+def test_removing_folders_keeps_the_incremental_bookmark() -> None:
+    user_id = uuid4()
+    keep = IndexedFolder(user_id=user_id, google_folder_id="keep", name="Keep")
+    remove = IndexedFolder(user_id=user_id, google_folder_id="remove", name="Remove")
+    session = SelectionSession([keep, remove])
+
+    replace_selected_folders(cast(Session, session), user_id, [("keep", "Keep")])
+
+    assert session.executed == []
 
 
 def test_list_selected_folders_uses_the_session_query() -> None:

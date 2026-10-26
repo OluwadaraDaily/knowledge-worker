@@ -42,6 +42,24 @@ class GoogleDriveFilePage:
     next_page_token: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class GoogleDriveChange:
+    """One entry of the Drive change feed.
+
+    `file` is None when the file was removed, trashed, or is not an owned, unshared Doc.
+    """
+
+    file_id: str
+    file: GoogleDriveFile | None
+
+
+@dataclass(frozen=True, slots=True)
+class GoogleDriveChangePage:
+    changes: tuple[GoogleDriveChange, ...]
+    next_page_token: str | None
+    new_start_page_token: str | None
+
+
 class GoogleDriveVerifier(Protocol):
     """Application-facing access-verification operation."""
 
@@ -80,6 +98,9 @@ class GoogleDriveChangeTokenReader(Protocol):
 
     def get_start_page_token(self, access_token: str) -> str:
         """Return the token marking "now" in the user's Drive change feed."""
+
+    def list_changes(self, access_token: str, page_token: str) -> GoogleDriveChangePage:
+        """Return one page of changes made after `page_token`."""
 
 
 class GoogleDriveGateway(

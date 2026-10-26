@@ -10,6 +10,25 @@ from app.services.google_drive.google_connections import (
 )
 
 
+def is_in_selected_folders(
+    document: GoogleDriveFile,
+    selected_folder_ids: set[str],
+    folder_parents: dict[str, tuple[str, ...]],
+) -> bool:
+    """True when any ancestor folder of the document is selected."""
+    pending = list(document.parents)
+    visited: set[str] = set()
+    while pending:
+        folder_id = pending.pop()
+        if folder_id in selected_folder_ids:
+            return True
+        if folder_id in visited:
+            continue
+        visited.add(folder_id)
+        pending.extend(folder_parents.get(folder_id, ()))
+    return False
+
+
 def discover_selected_google_docs(
     session: Session,
     settings: Settings,
@@ -25,23 +44,14 @@ def discover_selected_google_docs(
     discovery_result = list_google_drive_documents_with_status(session, settings, connection)
     documents = discovery_result.files
 
-    def is_in_scope(document: GoogleDriveFile) -> bool:
-        pending = list(document.parents)
-        visited: set[str] = set()
-        while pending:
-            folder_id = pending.pop()
-            if folder_id in selected_folder_ids:
-                return True
-            if folder_id in visited:
-                continue
-            visited.add(folder_id)
-            pending.extend(folder_parents.get(folder_id, ()))
-        return False
-
     return GoogleDriveDocumentsResult(
         tuple(
             sorted(
-                (document for document in documents if is_in_scope(document)),
+                (
+                    document
+                    for document in documents
+                    if is_in_selected_folders(document, selected_folder_ids, folder_parents)
+                ),
                 key=lambda document: (document.name.casefold(), document.id),
             )
         ),

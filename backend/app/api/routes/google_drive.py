@@ -34,7 +34,7 @@ from app.services.google_drive.google_connections import (
 from app.services.synchronization.full_sync import (
     SyncAlreadyRunningError,
     create_sync_run,
-    run_initial_sync,
+    run_sync,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def _run_sync_in_background(run_id: UUID, connection_id: UUID, provider: Embeddi
         if run is None or connection is None:
             logger.error("Sync run %s could not start: run or connection is missing", run_id)
             return
-        run_initial_sync(session, get_settings(), connection, provider, run)
+        run_sync(session, get_settings(), connection, provider, run)
 
 
 @google_drive_router.post(

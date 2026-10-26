@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID, uuid4
@@ -16,7 +17,11 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
 from app.db.models.sync_state import SyncState
 from app.integrations.google.client import GoogleApiError
-from app.integrations.google.interfaces import GoogleDriveFile
+from app.integrations.google.interfaces import (
+    GoogleDriveChange,
+    GoogleDriveFile,
+    GoogleDriveFolder,
+)
 from app.services.document_processing.chunking import FixedTokenChunker
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
@@ -499,3 +504,201 @@ def test_sync_still_completes_when_the_change_token_is_unavailable(
     assert result.status == COMPLETED
     assert session.added == []
     assert "Could not fetch the Drive change token: GoogleApiError" in caplog.text
+
+
+def _incremental_setup(
+    monkeypatch: pytest.MonkeyPatch,
+    changes: tuple[GoogleDriveChange, ...] | Exception,
+    processed: list[str],
+    *,
+    fail: set[str] = frozenset(),  # type: ignore[assignment]
+) -> tuple[GoogleConnection, SyncRun, SyncState]:
+    connection = _connection()
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+    state = SyncState(
+        user_id=connection.user_id, google_connection_id=connection.id, change_page_token="old"
+    )
+
+    def list_changes(*_args: object) -> tuple[tuple[GoogleDriveChange, ...], str]:
+        if isinstance(changes, Exception):
+            raise changes
+        return changes, "new"
+
+    def sync_document(*args: object) -> full_sync.DocumentSyncResult:
+        drive_file = cast(GoogleDriveFile, args[3])
+        processed.append(drive_file.id)
+        if drive_file.id in fail:
+            return full_sync.DocumentSyncResult("failed")
+        return full_sync.DocumentSyncResult("indexed", ingested=True)
+
+    monkeypatch.setattr(full_sync, "list_all_drive_changes", list_changes)
+    monkeypatch.setattr(
+        full_sync,
+        "list_selected_folders",
+        lambda *_args: [IndexedFolder(google_folder_id="folder", name="Folder", enabled=True)],
+    )
+    monkeypatch.setattr(
+        full_sync,
+        "list_all_google_drive_folders",
+        lambda *_args: (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),),
+    )
+    monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
+    monkeypatch.setattr(full_sync, "_chunker_for", lambda _plan: object())
+    monkeypatch.setattr(full_sync, "_sync_document", sync_document)
+    return connection, run, state
+
+
+def _outside(document_id: str) -> GoogleDriveFile:
+    return GoogleDriveFile(
+        id=document_id,
+        name=document_id,
+        mime_type="application/vnd.google-apps.document",
+        parents=("elsewhere",),
+        created_at=None,
+        modified_at=None,
+        web_url=None,
+    )
+
+
+def test_run_sync_does_a_full_sync_without_a_saved_bookmark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(full_sync, "run_initial_sync", lambda *_args: calls.append("full"))
+    monkeypatch.setattr(
+        full_sync, "run_incremental_sync", lambda *_args: calls.append("incremental")
+    )
+    connection = _connection()
+    run = SyncRun(id=uuid4())
+
+    full_sync.run_sync(
+        cast(Session, FakeSession([None])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+    )
+    full_sync.run_sync(
+        cast(Session, FakeSession([SyncState(change_page_token="bookmark")])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+    )
+
+    assert calls == ["full", "incremental"]
+
+
+def test_incremental_sync_processes_only_changed_docs_in_selected_folders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nested = replace(_file("nested"), parents=("sub",))  # sub is inside a selected folder
+    processed: list[str] = []
+    changes = (
+        GoogleDriveChange("doc-1", _file("doc-1")),
+        GoogleDriveChange("doc-1", _file("doc-1")),  # listed twice: processed once
+        GoogleDriveChange("nested", nested),
+        GoogleDriveChange("outside", _outside("outside")),
+        GoogleDriveChange("removed", None),
+    )
+    connection, run, state = _incremental_setup(monkeypatch, changes, processed)
+    session = FakeSession([state])
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert processed == ["doc-1", "nested"]
+    assert result.status == COMPLETED
+    assert result.sync_type == "incremental"
+    assert result.documents_discovered == 2
+    assert state.change_page_token == "new"
+
+
+def test_incremental_sync_keeps_the_bookmark_when_a_document_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    processed: list[str] = []
+    changes = (
+        GoogleDriveChange("doc-1", _file("doc-1")),
+        GoogleDriveChange("doc-2", _file("doc-2")),
+    )
+    connection, run, state = _incremental_setup(monkeypatch, changes, processed, fail={"doc-2"})
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, FakeSession([])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert result.status == PARTIALLY_FAILED
+    assert result.documents_failed == 1
+    assert state.change_page_token == "old"
+
+
+def test_incremental_sync_with_no_changes_still_advances_the_bookmark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    processed: list[str] = []
+    connection, run, state = _incremental_setup(monkeypatch, (), processed)
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, FakeSession([state])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert result.status == COMPLETED
+    assert processed == []
+    assert state.change_page_token == "new"
+
+
+def test_incremental_sync_falls_back_to_a_full_sync_when_the_feed_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    processed: list[str] = []
+    connection, run, state = _incremental_setup(
+        monkeypatch, GoogleApiError("expired token", status_code=404), processed
+    )
+    full_runs: list[SyncRun] = []
+
+    def full_sync_stub(*args: object) -> SyncRun:
+        given = cast(SyncRun, args[4])
+        full_runs.append(given)
+        return given
+
+    monkeypatch.setattr(full_sync, "run_initial_sync", full_sync_stub)
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, FakeSession([])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert full_runs == [run]
+    assert result.sync_type == "initial"

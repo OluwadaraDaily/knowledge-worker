@@ -145,7 +145,7 @@ def test_background_sync_processes_the_created_run_with_its_own_session(
     monkeypatch.setattr(google_drive_module, "Session", BackgroundSession)
     monkeypatch.setattr(
         google_drive_module,
-        "run_initial_sync",
+        "run_sync",
         lambda _session, _settings, conn, _provider, given_run: processed.append((conn, given_run)),
     )
 

@@ -48,6 +48,9 @@ class SelectedFolderSession(ConnectionSession):
     def delete(self, folder: IndexedFolder) -> None:
         self.folders.remove(folder)
 
+    def execute(self, _statement: object) -> None:
+        pass
+
     def commit(self) -> None:
         self.commits += 1
 
