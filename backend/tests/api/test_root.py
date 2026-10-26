@@ -302,5 +302,27 @@ def test_google_callback_redirects_to_google_setup_route_after_authorization(
         app.dependency_overrides.clear()
 
     assert response.status_code == 303
-    assert response.headers["location"] == "http://localhost:5173/connect"
+    assert response.headers["location"] == "http://localhost:5173/setup"
     assert "google_connection_id=" in response.headers["set-cookie"]
+
+
+def test_google_callback_returns_to_setup_when_the_user_cancels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        google_auth_module,
+        "get_settings",
+        lambda: Settings(frontend_url=AnyHttpUrl("http://localhost:5173")),
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: ConnectionSession(None)
+    try:
+        with TestClient(app, follow_redirects=False) as test_client:
+            response = test_client.get("/api/v1/auth/google/callback?error=access_denied")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "http://localhost:5173/setup?google=denied"
+    assert "google_connection_id" not in response.headers.get("set-cookie", "")

@@ -16,6 +16,11 @@ export type SyncRun = {
 
 export const RECONNECT_MESSAGE = 'Reconnect Google to manage your sources.'
 
+/** A finished run that left documents searchable, even if some failed. */
+export function isIndexed(run: SyncRun | null | undefined) {
+  return run?.status === 'completed' || run?.status === 'partially_failed'
+}
+
 export function isActive(run: SyncRun | null | undefined) {
   return run?.status === 'pending' || run?.status === 'running'
 }

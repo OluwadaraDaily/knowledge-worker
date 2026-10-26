@@ -6,11 +6,11 @@ import {
 } from '@tanstack/react-router'
 
 import { AppShell } from './components/layout/AppShell'
-import { GoogleConnectionPage } from './pages/GoogleConnectionPage'
-import { FoldersPage } from './pages/FoldersPage'
-import { LandingPage } from './pages/LandingPage'
 import { AskPage } from './pages/AskPage'
+import { FoldersPage } from './pages/FoldersPage'
+import { HomeRedirect } from './pages/HomeRedirect'
 import { SettingsPage } from './pages/SettingsPage'
+import { SetupPage } from './pages/SetupPage'
 import { SourcesPage } from './pages/SourcesPage'
 
 const rootRoute = createRootRoute({
@@ -20,16 +20,18 @@ const rootRoute = createRootRoute({
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: LandingPage,
+  component: HomeRedirect,
 })
 
-const connectRoute = createRoute({
+const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/connect',
-  component: GoogleConnectionPage,
+  path: '/setup',
+  // The OAuth callback returns here with ?google=denied when the user cancels.
+  validateSearch: (search: Record<string, unknown>): { google?: 'denied' } =>
+    search.google === 'denied' ? { google: 'denied' } : {},
+  component: SetupPage,
 })
 
-// New app layout; its pages replace the standalone routes above chunk by chunk.
 const appShellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'app',
@@ -62,7 +64,7 @@ const settingsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   homeRoute,
-  connectRoute,
+  setupRoute,
   appShellRoute.addChildren([
     askRoute,
     sourcesRoute,

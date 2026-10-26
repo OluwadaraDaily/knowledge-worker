@@ -3,16 +3,11 @@ import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { API_BASE, ApiError } from '../lib/api'
-
-type ConnectionStatus = { connected: boolean; email: string | null }
-
-async function fetchConnection(): Promise<ConnectionStatus> {
-  const response = await fetch(API_BASE + '/auth/google/status', {
-    credentials: 'include',
-  })
-  if (!response.ok) throw new ApiError(response.status, 'Could not load')
-  return (await response.json()) as ConnectionStatus
-}
+import {
+  CONNECTION_QUERY_KEY,
+  GOOGLE_START_URL,
+  fetchConnection,
+} from '../lib/connection'
 
 async function verifyDriveAccess() {
   const response = await fetch(API_BASE + '/auth/google/verify', {
@@ -40,7 +35,7 @@ function GoogleAccount() {
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
   const connection = useQuery({
-    queryKey: ['google-connection'],
+    queryKey: CONNECTION_QUERY_KEY,
     queryFn: fetchConnection,
     retry: false,
   })
@@ -55,7 +50,7 @@ function GoogleAccount() {
     mutationFn: disconnect,
     onSuccess: () => {
       setConfirming(false)
-      queryClient.setQueryData(['google-connection'], {
+      queryClient.setQueryData(CONNECTION_QUERY_KEY, {
         connected: false,
         email: null,
       })
@@ -80,7 +75,7 @@ function GoogleAccount() {
         <p className="m-0 text-sm text-muted">
           Not connected. Connect Google to choose folders and sync documents.
         </p>
-        <a href={API_BASE + '/auth/google/start'} className={primaryButton}>
+        <a href={GOOGLE_START_URL} className={primaryButton}>
           Connect Google
         </a>
       </div>
@@ -116,7 +111,7 @@ function GoogleAccount() {
         </div>
         <div className="flex gap-2">
           <a
-            href={API_BASE + '/auth/google/start?force_reconsent=true'}
+            href={GOOGLE_START_URL + '?force_reconsent=true'}
             className={accessLost ? primaryButton : secondaryButton}
           >
             Reconnect

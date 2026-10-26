@@ -1,51 +1,26 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Folder } from 'lucide-react'
 
-import {
-  fetchLatestRun,
-  fetchSelectedFolders,
-  isActive,
-  startSync,
-} from '../components/sources/api'
+import { fetchSelectedFolders } from '../components/sources/api'
 import { SyncPanel } from '../components/sources/SyncPanel'
+import { useSync } from '../components/sources/useSync'
 import { ApiError } from '../lib/api'
-
-const SYNC_POLL_MS = 1500
 
 const linkClass =
   'rounded-sm text-sm text-accent no-underline hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
 export function SourcesPage() {
-  const queryClient = useQueryClient()
   const folders = useQuery({
     queryKey: ['selected-folders'],
     queryFn: fetchSelectedFolders,
     retry: false,
   })
-  const latestRun = useQuery({
-    queryKey: ['latest-sync-run'],
-    queryFn: fetchLatestRun,
-    retry: false,
-    // Poll only while a run is in progress.
-    refetchInterval: (query) =>
-      isActive(query.state.data) ? SYNC_POLL_MS : false,
-  })
-  const sync = useMutation({
-    mutationFn: startSync,
-    onSuccess: (run) => queryClient.setQueryData(['latest-sync-run'], run),
-    // A 409 means a run already exists; show it instead of an error.
-    onError: () =>
-      queryClient.invalidateQueries({ queryKey: ['latest-sync-run'] }),
-  })
+  const { latestRun, sync, syncError } = useSync()
 
   const disconnected =
     (folders.error instanceof ApiError && folders.error.status === 401) ||
     (latestRun.error instanceof ApiError && latestRun.error.status === 401)
-  const syncError =
-    sync.error instanceof ApiError && sync.error.status !== 409
-      ? sync.error.message
-      : null
   const hasFolders = (folders.data?.length ?? 0) > 0
 
   return (

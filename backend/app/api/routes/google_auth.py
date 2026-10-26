@@ -79,24 +79,23 @@ def complete_google_oauth(
     error: str | None = Query(default=None),
     oauth_state: str | None = Cookie(default=None),
 ) -> Response:
+    settings = get_settings()
+    setup_url = f"{str(settings.frontend_url).rstrip('/')}/setup"
     if error:
-        raise HTTPException(status_code=400, detail="Google authorization was denied")
+        # The user pressed Cancel on Google's consent screen; return to setup, not raw JSON.
+        return RedirectResponse(url=f"{setup_url}?google=denied", status_code=303)
     if not code or not state or state != oauth_state:
         raise HTTPException(status_code=400, detail="Invalid OAuth state")
     try:
         if not consume_oauth_state(session, state):
             raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
-        settings = get_settings()
         token_data = exchange_authorization_code(settings, code)
         persisted_connection = persist_google_credentials(session, settings, token_data)
     except (GoogleCredentialError, OAuthExchangeError) as exchange_error:
         raise HTTPException(
             status_code=502, detail="Google authorization failed"
         ) from exchange_error
-    response = RedirectResponse(
-        url=f"{str(settings.frontend_url).rstrip('/')}/connect",
-        status_code=303,
-    )
+    response = RedirectResponse(url=setup_url, status_code=303)
     response.set_cookie(
         GOOGLE_CONNECTION_COOKIE,
         str(persisted_connection.id),

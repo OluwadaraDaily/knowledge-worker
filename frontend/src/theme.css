@@ -1,8 +1,5 @@
-/* Design system entry. Preflight (Tailwind's reset) is left out until the old
-   App.css pages are replaced, so those pages keep rendering as before. */
-@layer theme, base, components, utilities;
-@import 'tailwindcss/theme.css' layer(theme);
-@import 'tailwindcss/utilities.css' layer(utilities);
+/* Design system entry. */
+@import 'tailwindcss';
 @import '@fontsource-variable/inter';
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -63,9 +60,14 @@
   --default-transition-timing-function: ease;
 }
 
-/* Keeps overscroll areas in the active theme while old pages still set html colors. */
-html.dark {
-  background: var(--c-bg);
+@layer base {
+  /* Overscroll and safe areas follow the active theme. */
+  html {
+    background-color: var(--c-bg);
+    color: var(--c-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
 }
 
 /* Theme sweep: the new theme is revealed by a growing circle (see theme.ts), so the

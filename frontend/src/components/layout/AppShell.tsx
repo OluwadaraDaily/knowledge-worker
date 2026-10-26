@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import type { LucideIcon } from 'lucide-react'
 
 import { ThemeToggle } from '../../theme/ThemeToggle'
+import { Wordmark } from './Wordmark'
 
 type NavItem = {
   to: '/ask' | '/sources' | '/settings'
@@ -19,21 +20,6 @@ const NAV_ITEMS: NavItem[] = [
 
 const iconButton =
   'inline-flex size-9 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted transition-colors duration-150 hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
-
-function Wordmark() {
-  return (
-    <Link
-      to="/ask"
-      className="flex items-center gap-2 rounded-md text-sm font-semibold tracking-tight text-text no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-    >
-      <span
-        className="size-2.5 shrink-0 rounded-[3px] bg-accent"
-        aria-hidden="true"
-      />
-      <span>Knowledge Worker</span>
-    </Link>
-  )
-}
 
 /** Labels are always shown in the drawer; the rail hides them between md and lg. */
 function NavLinks({
