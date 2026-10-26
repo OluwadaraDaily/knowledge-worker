@@ -1,8 +1,9 @@
+import logging
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,7 +14,7 @@ from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.sync_run import SyncRun
-from app.db.session import get_session
+from app.db.session import get_engine, get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.document_discovery import discover_selected_google_docs
 from app.services.google_drive.folder_hierarchy import (
@@ -30,7 +31,13 @@ from app.services.google_drive.google_connections import (
     list_all_google_drive_folders,
     list_google_drive_folders,
 )
-from app.services.synchronization.full_sync import SyncAlreadyRunningError, run_initial_sync
+from app.services.synchronization.full_sync import (
+    SyncAlreadyRunningError,
+    create_sync_run,
+    run_initial_sync,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class GoogleFolderResponse(BaseModel):
@@ -97,21 +104,56 @@ def _sync_run_response(run: object) -> SyncRunResponse:
     return SyncRunResponse.model_validate(run, from_attributes=True)
 
 
+def _run_sync_in_background(run_id: UUID, connection_id: UUID, provider: EmbeddingProvider) -> None:
+    """Process a created run with its own session; the request's session is closed."""
+    with Session(get_engine()) as session:
+        run = session.get(SyncRun, run_id)
+        connection = session.get(GoogleConnection, connection_id)
+        if run is None or connection is None:
+            logger.error("Sync run %s could not start: run or connection is missing", run_id)
+            return
+        run_initial_sync(session, get_settings(), connection, provider, run)
+
+
 @google_drive_router.post(
     "/sync",
     response_model=SyncRunResponse,
-    status_code=201,
-    summary="Run an initial full synchronization",
+    status_code=202,
+    summary="Start an initial full synchronization in the background",
 )
 def start_google_drive_sync(
+    background_tasks: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
     provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
 ) -> SyncRunResponse:
     try:
-        run = run_initial_sync(session, get_settings(), connection, provider)
+        run = create_sync_run(session, connection.user_id)
     except SyncAlreadyRunningError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    # shortcut: in-process background task; a server restart interrupts the run (it is
+    # marked failed on the next start). Move to a job queue if syncs must survive restarts.
+    background_tasks.add_task(_run_sync_in_background, run.id, connection.id, provider)
+    return _sync_run_response(run)
+
+
+@google_drive_router.get(
+    "/sync/runs/latest",
+    response_model=SyncRunResponse,
+    summary="Return the most recent synchronization run",
+)
+def get_latest_google_drive_sync_run(
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> SyncRunResponse:
+    run = session.scalar(
+        select(SyncRun)
+        .where(SyncRun.user_id == connection.user_id)
+        .order_by(SyncRun.created_at.desc())
+        .limit(1)
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="No synchronization has run yet")
     return _sync_run_response(run)
 
 

@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
 
@@ -30,6 +30,8 @@ RUNNING: Final = "running"
 COMPLETED: Final = "completed"
 PARTIALLY_FAILED: Final = "partially_failed"
 FAILED: Final = "failed"
+# A run whose progress has not moved for this long is treated as dead (server restart).
+STALE_RUN_AFTER: Final = timedelta(minutes=15)
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +48,8 @@ class SyncAlreadyRunningError(RuntimeError):
     """Raised when a user tries to start a second sync before the first ends."""
 
 
-def _new_run(session: Session, user_id: UUID) -> SyncRun:
+def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
+    """Create a pending run, refusing while another live run exists for the user."""
     # Lock the user's row so only one request can check for and create an active
     # sync run at a time. The user row exists because the connection has a
     # foreign-key relationship to it.
@@ -60,7 +63,16 @@ def _new_run(session: Session, user_id: UUID) -> SyncRun:
         )
     )
     if active_run is not None:
-        raise SyncAlreadyRunningError("A synchronization run is already in progress")
+        # shortcut: staleness is judged by updated_at; a doc taking >15 min would be
+        # wrongly marked interrupted. Move to a worker heartbeat if syncs get that slow.
+        if active_run.updated_at > datetime.now(UTC) - STALE_RUN_AFTER:
+            raise SyncAlreadyRunningError("A synchronization run is already in progress")
+        logger.warning(
+            "Sync run %s made no progress for 15 minutes; marking it failed", active_run.id
+        )
+        active_run.status = FAILED
+        active_run.error_message = "The synchronization run was interrupted"
+        active_run.completed_at = datetime.now(UTC)
 
     run = SyncRun(
         user_id=user_id,
@@ -226,9 +238,11 @@ def run_initial_sync(
     settings: Settings,
     connection: GoogleConnection,
     provider: EmbeddingProvider,
+    run: SyncRun | None = None,
 ) -> SyncRun:
     """Discover and fully process selected Docs while committing durable progress."""
-    run = _new_run(session, connection.user_id)
+    if run is None:
+        run = create_sync_run(session, connection.user_id)
     run.status = RUNNING
     run.started_at = datetime.now(UTC)
     session.commit()
