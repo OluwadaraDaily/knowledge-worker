@@ -74,16 +74,20 @@ def upgrade() -> None:
     )
 
     connection = op.get_bind()
-    rows = connection.execute(
-        sa.text(
-            """
+    rows = (
+        connection.execute(
+            sa.text(
+                """
             SELECT id, name, chunking_strategy, chunk_size, chunk_overlap,
                    embedding_model, embedding_dimensions
             FROM index_configs
             ORDER BY id
             """
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     chunking_ids: dict[tuple[object, object, object], UUID] = {}
     embedding_ids: dict[tuple[object, object], UUID] = {}
     for row in rows:
@@ -221,9 +225,7 @@ def upgrade() -> None:
     )
     op.drop_index("ix_document_indexes_document_id", table_name="document_chunk_sets")
     op.drop_index("ix_document_indexes_index_config_id", table_name="document_chunk_sets")
-    op.create_index(
-        "ix_document_chunk_sets_document_id", "document_chunk_sets", ["document_id"]
-    )
+    op.create_index("ix_document_chunk_sets_document_id", "document_chunk_sets", ["document_id"])
     op.create_index(
         "ix_document_chunk_sets_processing_plan_id",
         "document_chunk_sets",
@@ -255,9 +257,7 @@ def upgrade() -> None:
         "chunks",
         ["document_chunk_set_id", "chunk_number"],
     )
-    op.create_index(
-        "ix_chunks_document_chunk_set_id", "chunks", ["document_chunk_set_id"]
-    )
+    op.create_index("ix_chunks_document_chunk_set_id", "chunks", ["document_chunk_set_id"])
 
     op.create_index(
         "uq_processing_plans_one_active",
@@ -340,9 +340,7 @@ def downgrade() -> None:
         type_="unique",
     )
     op.drop_index("ix_document_chunk_sets_document_id", table_name="document_chunk_sets")
-    op.drop_index(
-        "ix_document_chunk_sets_processing_plan_id", table_name="document_chunk_sets"
-    )
+    op.drop_index("ix_document_chunk_sets_processing_plan_id", table_name="document_chunk_sets")
     op.rename_table("document_chunk_sets", "document_indexes")
     op.alter_column(
         "document_indexes",
@@ -355,9 +353,7 @@ def downgrade() -> None:
         ["document_id", "index_config_id", "content_hash"],
     )
     op.create_index("ix_document_indexes_document_id", "document_indexes", ["document_id"])
-    op.create_index(
-        "ix_document_indexes_index_config_id", "document_indexes", ["index_config_id"]
-    )
+    op.create_index("ix_document_indexes_index_config_id", "document_indexes", ["index_config_id"])
 
     op.add_column("processing_plans", sa.Column("chunking_strategy", sa.String(50)))
     op.add_column("processing_plans", sa.Column("chunk_size", sa.Integer))
