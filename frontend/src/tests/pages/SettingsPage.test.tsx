@@ -48,7 +48,7 @@ describe('SettingsPage', () => {
     ).toBeVisible()
     expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute(
       'href',
-      'http://127.0.0.1:8000/api/v1/auth/google/start?force_reconsent=true',
+      'http://127.0.0.1:8000/api/v1/auth/google/start',
     )
   })
 

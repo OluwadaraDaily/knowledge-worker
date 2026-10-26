@@ -1,4 +1,5 @@
 import logging
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -456,11 +457,22 @@ def _process_documents(
         _mark_progress(session, run)
 
 
+RECONNECT_MESSAGE: Final = "Google access expired. Reconnect Google in Settings, then sync again."
+
+
 def _fail(session: Session, run: SyncRun) -> SyncRun:
-    logger.exception("Sync run %s failed", run.id)
+    error = sys.exc_info()[1]
     session.rollback()
     run.status = FAILED
-    run.error_message = "The synchronization run could not be completed"
+    if isinstance(error, GoogleCredentialError) or (
+        isinstance(error, GoogleApiError) and error.kind == "authentication"
+    ):
+        # Expected when Google access lapses; the user can fix it, so no traceback.
+        logger.warning("Sync run %s stopped: Google access needs reconnecting", run.id)
+        run.error_message = RECONNECT_MESSAGE
+    else:
+        logger.exception("Sync run %s failed", run.id)
+        run.error_message = "The synchronization run could not be completed"
     run.completed_at = datetime.now(UTC)
     session.commit()
     return run

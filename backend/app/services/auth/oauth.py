@@ -91,8 +91,6 @@ class GoogleOAuthClient:
 def create_oauth_authorization_url(
     session: Session,
     settings: Settings,
-    *,
-    force_reconsent: bool = False,
 ) -> OAuthAuthorization:
     if not settings.oauth_client_id:
         raise ValueError("OAuth client ID is not configured")
@@ -117,9 +115,10 @@ def create_oauth_authorization_url(
         "state": raw_state,
         "access_type": "offline",
         "include_granted_scopes": "true",
+        # Google only issues a refresh token on the consent screen; without one, access
+        # dies when the 1-hour access token expires (e.g. after disconnect + reconnect).
+        "prompt": "consent",
     }
-    if force_reconsent:
-        query_parameters["prompt"] = "consent"
     query = urlencode(query_parameters)
     return OAuthAuthorization(url=f"{OAUTH_AUTHORIZATION_URL}?{query}", state=raw_state)
 

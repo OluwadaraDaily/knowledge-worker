@@ -111,7 +111,7 @@ function GoogleAccount() {
         </div>
         <div className="flex gap-2">
           <a
-            href={GOOGLE_START_URL + '?force_reconsent=true'}
+            href={GOOGLE_START_URL}
             className={accessLost ? primaryButton : secondaryButton}
           >
             Reconnect
