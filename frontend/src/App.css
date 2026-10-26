@@ -1587,11 +1587,26 @@ p {
 }
 
 .answer-copy {
-  margin: 1.5rem 0 2rem;
-  font-family: var(--display);
-  font-size: clamp(1.45rem, 2.3vw, 2rem);
-  letter-spacing: -0.04em;
-  line-height: 1.2;
+  margin: 1.25rem 0 1.75rem;
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.asked-question {
+  margin: 0 0 1.25rem;
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.asked-question span {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .citation-list,

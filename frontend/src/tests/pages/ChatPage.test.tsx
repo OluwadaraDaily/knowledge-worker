@@ -111,6 +111,10 @@ describe('ChatPage', () => {
     expect(
       screen.getByRole('link', { name: /Open Launch notes \/ April 18/ }),
     ).toHaveAttribute('href', source.web_url)
+    expect(input).toHaveValue('')
+    expect(
+      screen.getByText('When does the private beta start?'),
+    ).toBeInTheDocument()
     expect(fetchMock).toHaveBeenLastCalledWith(
       'http://127.0.0.1:8000/api/v1/chat',
       expect.objectContaining({
@@ -158,5 +162,6 @@ describe('ChatPage', () => {
         screen.getByText('There is not enough evidence yet.'),
       ).toBeInTheDocument(),
     )
+    expect(input).toHaveValue('')
   })
 })

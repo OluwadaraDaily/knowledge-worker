@@ -137,6 +137,8 @@ export function ChatPage() {
       const answer = await requestAnswer(normalizedQuestion, processingPlan.id)
       setResponse(answer)
       setAnswerState('idle')
+      // Cleared only on success; after a failure the text stays for a retry.
+      setQuestion('')
     } catch (error) {
       setAnswerState('error')
       setAnswerError(error instanceof Error ? error.message : DEFAULT_ERROR)
@@ -157,6 +159,8 @@ export function ChatPage() {
       const answer = await requestAnswer(nextQuestion, planId)
       setResponse(answer)
       setAnswerState('idle')
+      // Cleared only on success; after a failure the text stays for a retry.
+      setQuestion('')
     } catch (error) {
       setAnswerState('error')
       setAnswerError(error instanceof Error ? error.message : DEFAULT_ERROR)
@@ -213,6 +217,11 @@ export function ChatPage() {
             </div>
 
             <div className="conversation-body" aria-live="polite">
+              {submittedQuestion && answerState !== 'error' && (
+                <p className="asked-question">
+                  <span>You asked</span> {submittedQuestion}
+                </p>
+              )}
               {answerState === 'loading' && (
                 <div className="chat-state" role="status">
                   <span
