@@ -10,7 +10,7 @@ import { GoogleConnectionPage } from './pages/GoogleConnectionPage'
 import { FolderSelectionPage } from './pages/FolderSelectionPage'
 import { LandingPage } from './pages/LandingPage'
 import { AskPage } from './pages/AskPage'
-import { PlaceholderPage } from './pages/PlaceholderPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { SourcesPage } from './pages/SourcesPage'
 
 const rootRoute = createRootRoute({
@@ -57,12 +57,7 @@ const sourcesRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => appShellRoute,
   path: '/settings',
-  component: () => (
-    <PlaceholderPage
-      title="Settings"
-      description="Your Google connection will be managed here."
-    />
-  ),
+  component: SettingsPage,
 })
 
 const routeTree = rootRoute.addChildren([
