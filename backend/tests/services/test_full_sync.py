@@ -15,6 +15,7 @@ from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
 from app.integrations.google.interfaces import GoogleDriveFile
+from app.services.document_processing.chunking import FixedTokenChunker
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
 from app.services.ingestion.document_ingestion import DocumentIngestionResult
@@ -186,6 +187,61 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
     assert result.documents_failed == 1
     assert result.completed_at is not None
     assert session.commits >= 5
+
+
+def _sync_one(drive_file: GoogleDriveFile, session: FakeSession) -> full_sync.DocumentSyncResult:
+    return full_sync._sync_document(
+        cast(Session, session),
+        Settings(),
+        _connection(),
+        drive_file,
+        {},
+        _config(),
+        cast(FixedTokenChunker, object()),
+        cast(EmbeddingProvider, FakeProvider()),
+    )
+
+
+def test_document_ingestion_failure_logs_which_document_and_why(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
+    monkeypatch.setattr(
+        full_sync,
+        "ingest_google_document",
+        lambda *_args: DocumentIngestionResult("doc-2", "failed", "rate_limit"),
+    )
+
+    result = _sync_one(_file("doc-2"), FakeSession([]))
+
+    assert result == full_sync.DocumentSyncResult("failed")
+    assert "Document doc-2 ('doc-2') failed ingestion: rate_limit" in caplog.text
+
+
+def test_document_indexing_crash_logs_traceback_and_rolls_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    document = Document(id=UUID(int=20), google_file_id="doc-3")
+    content = DocumentContent(document_id=document.id, content="text", content_hash="hash")
+    session = FakeSession([document, content])
+    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
+    monkeypatch.setattr(
+        full_sync,
+        "ingest_google_document",
+        lambda *_args: DocumentIngestionResult("doc-3", "succeeded"),
+    )
+
+    def explode(*_args: object) -> None:
+        raise RuntimeError("embedding service exploded")
+
+    monkeypatch.setattr(full_sync, "create_document_chunk_set", explode)
+
+    result = _sync_one(_file("doc-3"), session)
+
+    assert result == full_sync.DocumentSyncResult("failed", ingested=True)
+    assert session.rollbacks == 1
+    assert "Document doc-3 ('doc-3') failed indexing" in caplog.text
+    assert "embedding service exploded" in caplog.text
 
 
 def test_initial_sync_completes_empty_baseline_without_processing_plan(

@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
@@ -29,6 +30,8 @@ RUNNING: Final = "running"
 COMPLETED: Final = "completed"
 PARTIALLY_FAILED: Final = "partially_failed"
 FAILED: Final = "failed"
+
+logger = logging.getLogger(__name__)
 
 DocumentSyncStatus = Literal["indexed", "skipped", "failed"]
 
@@ -151,6 +154,12 @@ def _sync_document(
             ),
         )
         if ingestion.status == "failed":
+            logger.warning(
+                "Document %s (%r) failed ingestion: %s",
+                drive_file.id,
+                drive_file.name,
+                ingestion.error_kind,
+            )
             return DocumentSyncResult("failed")
 
         ingested = True
@@ -178,6 +187,12 @@ def _sync_document(
         )
     except Exception:
         session.rollback()
+        logger.exception(
+            "Document %s (%r) failed %s",
+            drive_file.id,
+            drive_file.name,
+            "indexing" if ingested else "ingestion",
+        )
         return DocumentSyncResult("failed", ingested=ingested)
     return DocumentSyncResult("indexed", ingested=True)
 

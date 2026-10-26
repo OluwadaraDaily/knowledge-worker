@@ -27,16 +27,17 @@ def get_test_database_url() -> str:
     return test_database_url
 
 
+# hide_parameters keeps document text out of logged database errors.
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     """Create one lazily initialized SQLAlchemy engine for the process."""
-    return create_engine(get_database_url(), pool_pre_ping=True)
+    return create_engine(get_database_url(), pool_pre_ping=True, hide_parameters=True)
 
 
 @lru_cache(maxsize=1)
 def get_test_engine() -> Engine:
     """Create a lazily initialized engine for the isolated test database."""
-    return create_engine(get_test_database_url(), pool_pre_ping=True)
+    return create_engine(get_test_database_url(), pool_pre_ping=True, hide_parameters=True)
 
 
 def get_session() -> Generator[Session, None, None]:
