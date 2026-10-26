@@ -1,6 +1,8 @@
+import logging
 import math
 import time
 from typing import Literal
+from urllib.parse import urlparse
 
 import httpx
 
@@ -11,6 +13,8 @@ GoogleApiErrorKind = Literal[
     "upstream",
     "malformed",
 ]
+
+logger = logging.getLogger(__name__)
 
 GOOGLE_API_TIMEOUT_SECONDS = 10.0
 GOOGLE_API_MAX_ATTEMPTS = 3
@@ -82,14 +86,29 @@ class GoogleApiClient:
         params: dict[str, str],
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {access_token}"}
+        path = urlparse(url).path
         with httpx.Client(timeout=GOOGLE_API_TIMEOUT_SECONDS) as client:
             for attempt in range(GOOGLE_API_MAX_ATTEMPTS):
+                started = time.perf_counter()
                 try:
                     response = client.get(url, params=params, headers=headers)
                     response.raise_for_status()
+                    logger.info(
+                        "Google GET %s -> %d in %.0fms",
+                        path,
+                        response.status_code,
+                        (time.perf_counter() - started) * 1000,
+                    )
                     return response
                 except httpx.HTTPStatusError as error:
                     status_code = response.status_code
+                    logger.warning(
+                        "Google GET %s -> %d (attempt %d/%d)",
+                        path,
+                        status_code,
+                        attempt + 1,
+                        GOOGLE_API_MAX_ATTEMPTS,
+                    )
                     is_rate_limited = status_code == 429 or (
                         status_code == 403 and _response_is_rate_limited(response)
                     )
@@ -123,6 +142,12 @@ class GoogleApiClient:
                         status_code=status_code,
                     ) from error
                 except httpx.TimeoutException as error:
+                    logger.warning(
+                        "Google GET %s timed out (attempt %d/%d)",
+                        path,
+                        attempt + 1,
+                        GOOGLE_API_MAX_ATTEMPTS,
+                    )
                     if attempt < GOOGLE_API_MAX_ATTEMPTS - 1:
                         time.sleep(_retry_delay(attempt, None))
                         continue
@@ -131,6 +156,13 @@ class GoogleApiClient:
                         kind="transient",
                     ) from error
                 except httpx.RequestError as error:
+                    logger.warning(
+                        "Google GET %s network error %s (attempt %d/%d)",
+                        path,
+                        type(error).__name__,
+                        attempt + 1,
+                        GOOGLE_API_MAX_ATTEMPTS,
+                    )
                     if attempt < GOOGLE_API_MAX_ATTEMPTS - 1:
                         time.sleep(_retry_delay(attempt, None))
                         continue

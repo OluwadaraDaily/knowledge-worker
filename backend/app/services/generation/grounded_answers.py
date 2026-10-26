@@ -158,6 +158,7 @@ class GroundedAnswerService(GroundedAnswerGenerator):
             raise ValueError("question must not be empty")
         usable_contexts = _usable_contexts(contexts)
         if not usable_contexts:
+            logger.info("No usable evidence; skipping the language model")
             return _insufficient()
         try:
             messages = build_grounded_messages(question.strip(), usable_contexts)
@@ -167,4 +168,7 @@ class GroundedAnswerService(GroundedAnswerGenerator):
             # Logged so provider outages are not mistaken for missing evidence.
             logger.exception("Grounded answer generation failed")
             return _insufficient()
-        return parsed if parsed is not None else _insufficient()
+        if parsed is None:
+            logger.warning("Model reply was not a valid cited answer; treating as insufficient")
+            return _insufficient()
+        return parsed

@@ -1,7 +1,11 @@
+import logging
+
 import httpx
 
 from app.integrations.openai.client import OpenAIError, post_json
 from app.services.generation import LLMMessage
+
+logger = logging.getLogger(__name__)
 
 OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
 
@@ -40,4 +44,12 @@ class OpenAIChatProvider:
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
             raise OpenAIError("Chat provider returned an invalid response", kind="malformed")
+        usage = body.get("usage") if isinstance(body, dict) else None
+        if isinstance(usage, dict):
+            logger.info(
+                "OpenAI chat model=%s used %s prompt + %s completion tokens",
+                self._model,
+                usage.get("prompt_tokens"),
+                usage.get("completion_tokens"),
+            )
         return content

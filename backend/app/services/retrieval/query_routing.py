@@ -1,5 +1,8 @@
+import logging
 from dataclasses import dataclass
 from typing import Literal
+
+logger = logging.getLogger(__name__)
 
 QueryStrategy = Literal["metadata", "vector", "hybrid"]
 
@@ -38,8 +41,12 @@ def route_query(query: str) -> QueryRoute:
     if not normalized:
         raise ValueError("query must not be empty")
 
-    if any(term in normalized for term in _RECENCY_TERMS):
+    # Only our own matched term is logged, never the question text.
+    if term := next((term for term in _RECENCY_TERMS if term in normalized), None):
+        logger.info("Routed to metadata search sorted by recency (matched %r)", term)
         return QueryRoute(strategy="metadata", sort_by="modified_at")
-    if any(term in normalized for term in _METADATA_TERMS):
+    if term := next((term for term in _METADATA_TERMS if term in normalized), None):
+        logger.info("Routed to metadata search (matched %r)", term)
         return QueryRoute(strategy="metadata")
+    logger.info("Routed to hybrid search (no metadata terms matched)")
     return QueryRoute(strategy="hybrid")

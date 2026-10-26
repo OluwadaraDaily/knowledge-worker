@@ -1,12 +1,17 @@
+import logging
+
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import GoogleCredentialError
 
+logger = logging.getLogger(__name__)
+
 
 def google_api_error_response(error: GoogleApiError) -> JSONResponse:
     """Translate one shared Google API error into a safe API response."""
+    logger.warning("Google API error kind=%s status=%s", error.kind, error.status_code)
     if error.kind == "authentication":
         return JSONResponse(
             status_code=401,
@@ -31,7 +36,7 @@ def google_api_error_response(error: GoogleApiError) -> JSONResponse:
 
 def google_credential_error_response(error: GoogleCredentialError) -> JSONResponse:
     """Translate a credential failure into a safe API response."""
-    del error
+    logger.warning("Google credentials unavailable: %s", type(error).__name__)
     return JSONResponse(
         status_code=401,
         content={"detail": "Google authentication is unavailable; reconnect Google"},

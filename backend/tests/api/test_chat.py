@@ -1,4 +1,5 @@
 import json
+import logging
 from uuid import UUID, uuid4
 
 import pytest
@@ -104,7 +105,7 @@ def _result(chunk_id: UUID, document_id: UUID) -> NormalizedRetrievalResult:
 
 
 def test_chat_returns_grounded_answer_with_retrieval_and_sources(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     config = _config()
     connection = _connection()
@@ -121,7 +122,7 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
     monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
     app = _app(config, connection, response)
     try:
-        with TestClient(app) as client:
+        with TestClient(app) as client, caplog.at_level(logging.INFO, logger="app"):
             result_response = client.post(
                 "/api/v1/chat",
                 json={"question": "What did the study find?", "processing_plan_id": str(config.id)},
@@ -130,6 +131,15 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
         app.dependency_overrides.clear()
 
     assert result_response.status_code == 200
+    request_id = result_response.headers["X-Request-ID"]
+    request_lines = [r for r in caplog.records if r.__dict__.get("request_id") == request_id]
+    messages = [record.getMessage() for record in request_lines]
+    assert messages[0] == "Routed to hybrid search (no metadata terms matched)"
+    assert messages[1].startswith("Retrieved 1 results with hybrid search in ")
+    assert messages[2].startswith("Answer status=answered with 1 citations from 1 sources in ")
+    assert messages[3].startswith("POST /api/v1/chat -> 200 in ")
+    # The user asked for questions never to be logged.
+    assert "study find" not in caplog.text
     payload = result_response.json()
     assert payload["status"] == "answered"
     assert payload["strategy"] == "hybrid"

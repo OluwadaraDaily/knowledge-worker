@@ -138,6 +138,7 @@ def _sync_document(
 ) -> DocumentSyncResult:
     """Ingest and index one discovered document, returning safe progress data."""
     if _is_unchanged_and_indexed(session, connection.user_id, drive_file, processing_plan):
+        logger.info("Document %s unchanged since last index; skipped", drive_file.id)
         return DocumentSyncResult("skipped")
 
     ingested = False
@@ -176,7 +177,7 @@ def _sync_document(
         )
         if content is None:
             raise RuntimeError("Ingestion did not persist document content")
-        create_document_chunk_set(
+        _chunk_set, chunks = create_document_chunk_set(
             session,
             document,
             content.content,
@@ -194,6 +195,7 @@ def _sync_document(
             "indexing" if ingested else "ingestion",
         )
         return DocumentSyncResult("failed", ingested=ingested)
+    logger.info("Document %s indexed into %d chunks", drive_file.id, len(chunks))
     return DocumentSyncResult("indexed", ingested=True)
 
 
@@ -207,6 +209,15 @@ def _finish(
     run.error_message = error_message
     run.completed_at = datetime.now(UTC)
     session.commit()
+    logger.info(
+        "Sync run %s finished %s: %d discovered, %d indexed, %d skipped, %d failed",
+        run.id,
+        status,
+        run.documents_discovered,
+        run.documents_indexed,
+        run.documents_skipped,
+        run.documents_failed,
+    )
     return run
 
 
@@ -221,6 +232,7 @@ def run_initial_sync(
     run.status = RUNNING
     run.started_at = datetime.now(UTC)
     session.commit()
+    logger.info("Sync run %s started", run.id)
 
     try:
         selected_folders = list_selected_folders(session, connection.user_id)
@@ -235,6 +247,12 @@ def run_initial_sync(
         )
         run.documents_discovered = len(discovery.files)
         _mark_progress(session, run)
+        logger.info(
+            "Discovered %d documents in %d selected folders (complete=%s)",
+            len(discovery.files),
+            len(selected_folder_ids),
+            discovery.complete,
+        )
 
         if not discovery.files:
             status = PARTIALLY_FAILED if not discovery.complete else COMPLETED
@@ -270,6 +288,7 @@ def run_initial_sync(
             return _finish(session, run, PARTIALLY_FAILED, message)
         return _finish(session, run, COMPLETED)
     except Exception:
+        logger.exception("Sync run %s failed", run.id)
         session.rollback()
         run.status = FAILED
         run.error_message = "The synchronization run could not be completed"

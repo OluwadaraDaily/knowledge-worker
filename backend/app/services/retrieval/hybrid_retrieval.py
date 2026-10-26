@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -9,6 +10,8 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.vector_retrieval import search_by_vector
+
+logger = logging.getLogger(__name__)
 
 
 class RetrievalCandidate(Protocol):
@@ -94,6 +97,12 @@ def search_hybrid(
         candidates.values(),
         key=lambda candidate: (-candidate.score, str(candidate.result.chunk_id)),
     )[:top_k]
+    logger.info(
+        "Hybrid search fused %d vector + %d keyword results into %d",
+        len(vector_results),
+        len(keyword_results),
+        len(ranked),
+    )
     return tuple(
         HybridSearchResult(
             chunk_id=candidate.result.chunk_id,

@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -7,6 +8,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models.document import Document
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +73,7 @@ def search_by_metadata(
         session.rollback()
         raise
 
+    logger.info("Metadata search returned %d documents sorted by %s", len(documents), sort_by)
     return tuple(
         MetadataSearchResult(
             document_id=document.id,

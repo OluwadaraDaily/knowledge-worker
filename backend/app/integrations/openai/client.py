@@ -1,10 +1,14 @@
+import logging
 import math
 import time
 from typing import Literal
+from urllib.parse import urlparse
 
 import httpx
 
 OpenAIErrorKind = Literal["authentication", "rate_limit", "transient", "upstream", "malformed"]
+
+logger = logging.getLogger(__name__)
 
 OPENAI_TIMEOUT_SECONDS = 30.0
 OPENAI_MAX_ATTEMPTS = 3
@@ -50,20 +54,39 @@ def _post(
     transport: httpx.BaseTransport | None,
 ) -> httpx.Response:
     headers = {"Authorization": f"Bearer {api_key}"}
+    path = urlparse(url).path
     with httpx.Client(timeout=OPENAI_TIMEOUT_SECONDS, transport=transport) as client:
         for attempt in range(OPENAI_MAX_ATTEMPTS):
             is_last_attempt = attempt == OPENAI_MAX_ATTEMPTS - 1
+            started = time.perf_counter()
             try:
                 response = client.post(url, json=payload, headers=headers)
             except httpx.RequestError as error:
+                logger.warning(
+                    "OpenAI POST %s network error %s (attempt %d/%d)",
+                    path,
+                    type(error).__name__,
+                    attempt + 1,
+                    OPENAI_MAX_ATTEMPTS,
+                )
                 if not is_last_attempt:
                     time.sleep(_retry_delay(attempt, None))
                     continue
                 raise OpenAIError("OpenAI request failed", kind="transient") from error
 
             status_code = response.status_code
+            elapsed_ms = (time.perf_counter() - started) * 1000
             if status_code < 400:
+                logger.info("OpenAI POST %s -> %d in %.0fms", path, status_code, elapsed_ms)
                 return response
+            logger.warning(
+                "OpenAI POST %s -> %d in %.0fms (attempt %d/%d)",
+                path,
+                status_code,
+                elapsed_ms,
+                attempt + 1,
+                OPENAI_MAX_ATTEMPTS,
+            )
             if status_code in {401, 403}:
                 raise OpenAIError(
                     "OpenAI rejected the credentials",

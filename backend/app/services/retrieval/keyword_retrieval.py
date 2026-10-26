@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -9,6 +10,8 @@ from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.processing_plan import ProcessingPlan
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +64,7 @@ def search_by_keyword(
         session.rollback()
         raise
 
+    logger.info("Keyword search returned %d chunks", len(rows))
     return tuple(
         KeywordSearchResult(
             chunk_id=chunk.id,

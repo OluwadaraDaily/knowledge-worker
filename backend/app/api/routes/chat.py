@@ -1,3 +1,5 @@
+import logging
+import time
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -22,6 +24,8 @@ from app.services.retrieval.metadata_retrieval import search_by_metadata
 from app.services.retrieval.query_routing import QueryStrategy, route_query
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult, normalize_result
 from app.services.retrieval.vector_retrieval import search_by_vector
+
+logger = logging.getLogger(__name__)
 
 
 class ChatFilters(BaseModel):
@@ -181,20 +185,38 @@ def chat(
         )
         if processing_plan is None:
             raise HTTPException(status_code=404, detail="Processing plan was not found")
+        started = time.perf_counter()
         strategy, retrieval = _retrieve(
             session, connection, request, processing_plan, embedding_provider
         )
+        logger.info(
+            "Retrieved %d results with %s search in %.0fms",
+            len(retrieval),
+            strategy,
+            (time.perf_counter() - started) * 1000,
+        )
         contexts = tuple(_source(result) for result in retrieval)
+        started = time.perf_counter()
         answer = GroundedAnswerService(llm_provider).answer(request.question, contexts)
+        logger.info(
+            "Answer status=%s with %d citations from %d sources in %.0fms",
+            answer.status,
+            len(answer.citations),
+            len(answer.sources),
+            (time.perf_counter() - started) * 1000,
+        )
     except HTTPException:
         raise
     except ValueError as error:
+        logger.warning("Chat request rejected: %s", error)
         raise HTTPException(status_code=422, detail=str(error)) from error
     except SQLAlchemyError as error:
+        logger.exception("Chat retrieval failed in the database")
         raise HTTPException(
             status_code=503, detail="Chat retrieval is temporarily unavailable"
         ) from error
     except Exception as error:
+        logger.exception("Chat request failed")
         raise HTTPException(
             status_code=503, detail="Chat service is temporarily unavailable"
         ) from error
