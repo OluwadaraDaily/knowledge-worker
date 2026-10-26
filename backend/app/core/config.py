@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=1536, gt=0)
+    chat_model: str = "gpt-4.1-mini"
     oauth_scopes: list[str] = [
         "openid",
         "email",

@@ -132,12 +132,15 @@ def test_invalid_or_uncited_provider_output_becomes_insufficient_evidence(respon
     assert result.sources == ()
 
 
-def test_provider_failure_becomes_insufficient_evidence() -> None:
+def test_provider_failure_becomes_insufficient_evidence_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     result = GroundedAnswerService(Provider(error=TimeoutError())).answer("Question", (context(),))
 
     assert result.status == "insufficient_evidence"
     assert result.answer == "I could not find enough information in your documents."
     assert result.citations == ()
+    assert "Grounded answer generation failed" in caplog.text
 
 
 def test_provider_failure_does_not_expose_provider_error() -> None:

@@ -5,11 +5,8 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from app.integrations.openai.embeddings import (
-    OPENAI_EMBEDDINGS_URL,
-    OpenAIEmbeddingError,
-    OpenAIEmbeddingProvider,
-)
+from app.integrations.openai.client import OpenAIError
+from app.integrations.openai.embeddings import OPENAI_EMBEDDINGS_URL, OpenAIEmbeddingProvider
 
 API_KEY = "sk-test-not-a-real-key"
 
@@ -77,7 +74,7 @@ def test_embed_reports_rejected_credentials_without_retrying_or_leaking_key(
         calls.append(request)
         return httpx.Response(status_code, json={"error": {"message": f"bad key {API_KEY}"}})
 
-    with pytest.raises(OpenAIEmbeddingError) as error:
+    with pytest.raises(OpenAIError) as error:
         _provider(handler).embed(("text",))
 
     assert error.value.kind == "authentication"
@@ -101,7 +98,7 @@ def test_embed_retries_rate_limits_using_retry_after(no_sleep: list[float]) -> N
 
 
 def test_embed_gives_up_after_repeated_rate_limits(no_sleep: list[float]) -> None:
-    with pytest.raises(OpenAIEmbeddingError) as error:
+    with pytest.raises(OpenAIError) as error:
         _provider(lambda _request: httpx.Response(429)).embed(("text",))
 
     assert error.value.kind == "rate_limit"
@@ -109,7 +106,7 @@ def test_embed_gives_up_after_repeated_rate_limits(no_sleep: list[float]) -> Non
 
 
 def test_embed_retries_server_errors_then_fails_as_transient(no_sleep: list[float]) -> None:
-    with pytest.raises(OpenAIEmbeddingError) as error:
+    with pytest.raises(OpenAIError) as error:
         _provider(lambda _request: httpx.Response(503)).embed(("text",))
 
     assert error.value.kind == "transient"
@@ -134,7 +131,7 @@ def test_embed_wraps_persistent_network_failures() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
-    with pytest.raises(OpenAIEmbeddingError) as error:
+    with pytest.raises(OpenAIError) as error:
         _provider(handler).embed(("text",))
 
     assert error.value.kind == "transient"
@@ -147,7 +144,7 @@ def test_embed_does_not_retry_client_errors() -> None:
         calls.append(request)
         return httpx.Response(400, json={"error": {"message": "input too long"}})
 
-    with pytest.raises(OpenAIEmbeddingError) as error:
+    with pytest.raises(OpenAIError) as error:
         _provider(handler).embed(("text",))
 
     assert error.value.kind == "upstream"
@@ -186,7 +183,7 @@ def test_embed_does_not_retry_client_errors() -> None:
     ],
 )
 def test_embed_rejects_malformed_responses(response: httpx.Response) -> None:
-    with pytest.raises(OpenAIEmbeddingError) as error:
+    with pytest.raises(OpenAIError) as error:
         _provider(lambda _request: response).embed(("text",))
 
     assert error.value.kind == "malformed"

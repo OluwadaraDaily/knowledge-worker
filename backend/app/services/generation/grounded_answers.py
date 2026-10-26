@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable
 from uuid import UUID
 
@@ -15,6 +16,8 @@ from app.services.generation.contracts import (
     LLMMessage,
     LLMProvider,
 )
+
+logger = logging.getLogger(__name__)
 
 INSUFFICIENT_EVIDENCE_MESSAGE = "I could not find enough information in your documents."
 
@@ -161,5 +164,7 @@ class GroundedAnswerService(GroundedAnswerGenerator):
             response = self._provider.complete(messages)
             parsed = _decode_response(response, usable_contexts)
         except Exception:
+            # Logged so provider outages are not mistaken for missing evidence.
+            logger.exception("Grounded answer generation failed")
             return _insufficient()
         return parsed if parsed is not None else _insufficient()
