@@ -114,6 +114,7 @@ describe('SetupPage', () => {
     expect(
       await screen.findByRole('heading', { name: "You're all set" }),
     ).toBeVisible()
+    expect(screen.getByText(/3 documents indexed and ready/)).toBeVisible()
     expect(screen.getByRole('link', { name: 'Start asking' })).toHaveAttribute(
       'href',
       '/ask',
@@ -131,13 +132,27 @@ describe('SetupPage', () => {
         status: 200,
         body: [{ id: 'f1', name: 'Writing', children: [] }],
       },
-      'GET /drive/sync/runs/latest': { status: 200, body: run('completed') },
+      // The last sync found every document unchanged: all skipped, none re-indexed.
+      'GET /drive/sync/runs/latest': {
+        status: 200,
+        body: {
+          ...run('completed'),
+          documents_indexed: 0,
+          documents_skipped: 3,
+        },
+      },
     })
     await renderAt('/setup')
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: /Choose folders/ }),
-    )
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome back' }),
+    ).toBeVisible()
+    expect(
+      screen.getByText(/Your folder and 3 documents are still here/),
+    ).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Start asking' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review folders' }))
 
     expect(
       await screen.findByRole('checkbox', { name: 'Writing' }),
