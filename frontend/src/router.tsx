@@ -11,6 +11,7 @@ import { FolderSelectionPage } from './pages/FolderSelectionPage'
 import { LandingPage } from './pages/LandingPage'
 import { AskPage } from './pages/AskPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
+import { SourcesPage } from './pages/SourcesPage'
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -50,12 +51,7 @@ const askRoute = createRoute({
 const sourcesRoute = createRoute({
   getParentRoute: () => appShellRoute,
   path: '/sources',
-  component: () => (
-    <PlaceholderPage
-      title="Sources"
-      description="Your indexed folders and sync status will live here."
-    />
-  ),
+  component: SourcesPage,
 })
 
 const settingsRoute = createRoute({

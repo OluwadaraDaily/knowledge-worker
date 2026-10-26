@@ -1,0 +1,58 @@
+import { API_BASE, ApiError } from '../../lib/api'
+
+export type SelectedFolder = { id: string; name: string }
+
+export type SyncRun = {
+  id: string
+  status: 'pending' | 'running' | 'completed' | 'partially_failed' | 'failed'
+  documents_discovered: number
+  documents_indexed: number
+  documents_skipped: number
+  documents_failed: number
+  started_at: string | null
+  completed_at: string | null
+  error_message: string | null
+}
+
+export const RECONNECT_MESSAGE = 'Reconnect Google to manage your sources.'
+
+export function isActive(run: SyncRun | null | undefined) {
+  return run?.status === 'pending' || run?.status === 'running'
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(API_BASE + path, {
+    credentials: 'include',
+    ...init,
+  })
+  if (!response.ok) {
+    const message =
+      response.status === 401
+        ? RECONNECT_MESSAGE
+        : response.status === 409
+          ? 'A sync is already running.'
+          : response.status === 503
+            ? 'Syncing is unavailable: the embedding provider is not configured.'
+            : 'Something went wrong. Try again.'
+    throw new ApiError(response.status, message)
+  }
+  return (await response.json()) as T
+}
+
+export function fetchSelectedFolders() {
+  return request<SelectedFolder[]>('/drive/folders/selected')
+}
+
+/** The latest run, or null before the first sync. */
+export async function fetchLatestRun() {
+  try {
+    return await request<SyncRun>('/drive/sync/runs/latest')
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
+}
+
+export function startSync() {
+  return request<SyncRun>('/drive/sync', { method: 'POST' })
+}

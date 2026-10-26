@@ -4,19 +4,19 @@ import { useEffect, useState } from 'react'
 
 import { Answer } from '../components/chat/Answer'
 import {
-  ChatRequestError,
   DEFAULT_ERROR,
   requestActiveProcessingPlan,
   requestAnswer,
 } from '../components/chat/api'
 import type { ActiveProcessingPlan } from '../components/chat/api'
 import { Composer } from '../components/chat/Composer'
+import { ApiError } from '../lib/api'
 import type { ChatResponse } from '../components/chat/types'
 
 type PlanState =
   | { status: 'loading' }
   | { status: 'ready'; plan: ActiveProcessingPlan }
-  | { status: 'error'; error: ChatRequestError | null }
+  | { status: 'error'; error: ApiError | null }
 
 type AnswerState =
   | { status: 'idle' }
@@ -27,7 +27,7 @@ type AnswerState =
 const linkClass =
   'rounded-sm text-accent no-underline hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
-function SetupNotice({ error }: { error: ChatRequestError | null }) {
+function SetupNotice({ error }: { error: ApiError | null }) {
   const action =
     error?.status === 401 ? (
       <Link to="/connect" className={linkClass}>
@@ -82,7 +82,7 @@ export function AskPage() {
         }
         setPlan({
           status: 'error',
-          error: error instanceof ChatRequestError ? error : null,
+          error: error instanceof ApiError ? error : null,
         })
       },
     )
