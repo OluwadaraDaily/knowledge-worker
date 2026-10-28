@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
@@ -48,5 +49,14 @@ def create_document_chunk_set(
 
     chunk_set.status = "ready"
     document.indexed_at = datetime.now(UTC)
+    # Older content versions under this plan are stale; leaving them "ready" would
+    # make search return text the document no longer contains. Chunks cascade.
+    session.execute(
+        delete(DocumentChunkSet).where(
+            DocumentChunkSet.document_id == document.id,
+            DocumentChunkSet.processing_plan_id == processing_plan.id,
+            DocumentChunkSet.content_hash != content_hash,
+        )
+    )
     session.commit()
     return chunk_set, chunks

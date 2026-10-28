@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import cast
 from uuid import UUID, uuid4
 
@@ -43,6 +44,12 @@ class FakeSession:
         self.commits = 0
         self.rollbacks = 0
         self.added: list[object] = []
+        self.executed: list[str] = []
+        self.rows_deleted = 0
+
+    def execute(self, statement: object) -> SimpleNamespace:
+        self.executed.append(str(statement))
+        return SimpleNamespace(rowcount=self.rows_deleted)
 
     def scalar(self, _statement: object) -> object:
         return self.scalar_values.pop(0)
@@ -197,7 +204,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
     )
     monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
     monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
-    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
+    monkeypatch.setattr(full_sync, "_unchanged_indexed_document", lambda *_args: None)
     monkeypatch.setattr(
         full_sync,
         "ingest_google_document",
@@ -243,7 +250,7 @@ def _sync_one(drive_file: GoogleDriveFile, session: FakeSession) -> full_sync.Do
 def test_document_ingestion_failure_logs_which_document_and_why(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
+    monkeypatch.setattr(full_sync, "_unchanged_indexed_document", lambda *_args: None)
     monkeypatch.setattr(
         full_sync,
         "ingest_google_document",
@@ -262,7 +269,7 @@ def test_document_indexing_crash_logs_traceback_and_rolls_back(
     document = Document(id=UUID(int=20), google_file_id="doc-3")
     content = DocumentContent(document_id=document.id, content="text", content_hash="hash")
     session = FakeSession([document, content])
-    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: False)
+    monkeypatch.setattr(full_sync, "_unchanged_indexed_document", lambda *_args: None)
     monkeypatch.setattr(
         full_sync,
         "ingest_google_document",
@@ -321,7 +328,7 @@ def test_initial_sync_completes_empty_baseline_without_processing_plan(
     assert session.rollbacks == 0
 
 
-def test_initial_sync_skips_an_unchanged_ready_document(
+def test_initial_sync_updates_metadata_of_a_moved_document_without_reindexing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = _connection()
@@ -351,7 +358,14 @@ def test_initial_sync_skips_an_unchanged_ready_document(
     )
     monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
     monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
-    monkeypatch.setattr(full_sync, "_is_unchanged_and_indexed", lambda *_args: True)
+    # Same content (unchanged modified time) but renamed and moved to another subfolder.
+    stored = Document(
+        user_id=connection.user_id,
+        google_file_id="doc-1",
+        title="Old title",
+        parent_folder_ids=["old-folder"],
+    )
+    monkeypatch.setattr(full_sync, "_unchanged_indexed_document", lambda *_args: stored)
 
     result = run_initial_sync(
         cast(Session, session),
@@ -364,6 +378,12 @@ def test_initial_sync_skips_an_unchanged_ready_document(
     assert result.documents_skipped == 1
     assert result.documents_ingested == 0
     assert result.documents_indexed == 0
+    assert stored.title == "doc-1"
+    assert stored.parent_folder_ids == ["folder"]
+    # A complete listing removes indexed documents it no longer found.
+    [cleanup] = session.executed
+    assert cleanup.startswith("DELETE FROM documents")
+    assert "NOT IN" in cleanup
 
 
 def test_initial_sync_records_fatal_configuration_failure(
@@ -486,6 +506,8 @@ def test_partial_sync_keeps_the_previous_change_token(
 
     assert result.status == PARTIALLY_FAILED
     assert session.added == []
+    # An incomplete listing must never delete indexed documents.
+    assert session.executed == []
 
 
 def test_sync_still_completes_when_the_change_token_is_unavailable(
@@ -614,6 +636,7 @@ def test_incremental_sync_processes_only_changed_docs_in_selected_folders(
     )
     connection, run, state = _incremental_setup(monkeypatch, changes, processed)
     session = FakeSession([state])
+    session.rows_deleted = 1  # "outside" was indexed before it moved away
 
     result = full_sync.run_incremental_sync(
         cast(Session, session),
@@ -629,6 +652,11 @@ def test_incremental_sync_processes_only_changed_docs_in_selected_folders(
     assert result.sync_type == "incremental"
     assert result.documents_discovered == 2
     assert state.change_page_token == "new"
+    # The doc moved out of the selected folders leaves the index.
+    [removal] = session.executed
+    assert removal.startswith("DELETE FROM documents")
+    assert "google_file_id IN" in removal
+    assert result.documents_deleted == 1
 
 
 def test_incremental_sync_keeps_the_bookmark_when_a_document_fails(

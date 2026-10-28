@@ -1,12 +1,12 @@
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Final, Literal
+from typing import Any, Final, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, Result, delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -116,12 +116,13 @@ def _chunker_for(processing_plan: ProcessingPlan) -> FixedTokenChunker | Heading
     raise ValueError("Unsupported chunking method")
 
 
-def _is_unchanged_and_indexed(
+def _unchanged_indexed_document(
     session: Session,
     user_id: UUID,
     drive_file: GoogleDriveFile,
     processing_plan: ProcessingPlan,
-) -> bool:
+) -> Document | None:
+    """The stored document when its content is unchanged and already indexed."""
     document = session.scalar(
         select(Document).where(
             Document.user_id == user_id,
@@ -129,12 +130,12 @@ def _is_unchanged_and_indexed(
         )
     )
     if document is None or document.indexed_at is None:
-        return False
+        return None
     if document.google_modified_at is None or drive_file.modified_at is None:
-        return False
+        return None
     if document.google_modified_at != drive_file.modified_at:
-        return False
-    return (
+        return None
+    indexed = (
         session.scalar(select(DocumentContent).where(DocumentContent.document_id == document.id))
         is not None
         and session.scalar(
@@ -147,6 +148,55 @@ def _is_unchanged_and_indexed(
         )
         is not None
     )
+    return document if indexed else None
+
+
+def _refresh_metadata(document: Document, drive_file: GoogleDriveFile) -> bool:
+    """Apply a rename or move that did not change content; True when anything changed."""
+    changed = (
+        document.title != drive_file.name
+        or list(document.parent_folder_ids or []) != list(drive_file.parents)
+        or document.web_url != drive_file.web_url
+    )
+    if changed:
+        document.title = drive_file.name
+        document.parent_folder_ids = list(drive_file.parents)
+        document.web_url = drive_file.web_url
+    return changed
+
+
+def _remove_documents(
+    session: Session, run: SyncRun, user_id: UUID, google_file_ids: Collection[str]
+) -> None:
+    """Delete documents that left the selected folders; content and chunks cascade."""
+    if not google_file_ids:
+        return
+    result = session.execute(
+        delete(Document).where(
+            Document.user_id == user_id, Document.google_file_id.in_(google_file_ids)
+        )
+    )
+    _record_removed(session, run, result)
+
+
+def _remove_unlisted_documents(
+    session: Session, run: SyncRun, user_id: UUID, listed_ids: Collection[str]
+) -> None:
+    """After a complete full listing, delete documents that are no longer in scope."""
+    result = session.execute(
+        delete(Document).where(
+            Document.user_id == user_id, Document.google_file_id.not_in(listed_ids)
+        )
+    )
+    _record_removed(session, run, result)
+
+
+def _record_removed(session: Session, run: SyncRun, result: Result[Any]) -> None:
+    removed = cast(CursorResult[Any], result).rowcount
+    run.documents_deleted += removed
+    session.commit()
+    if removed:
+        logger.info("Removed %d documents that are no longer in the selected folders", removed)
 
 
 def _mark_progress(session: Session, run: SyncRun) -> None:
@@ -164,8 +214,16 @@ def _sync_document(
     provider: EmbeddingProvider,
 ) -> DocumentSyncResult:
     """Ingest and index one discovered document, returning safe progress data."""
-    if _is_unchanged_and_indexed(session, connection.user_id, drive_file, processing_plan):
-        logger.info("Document %s unchanged since last index; skipped", drive_file.id)
+    unchanged = _unchanged_indexed_document(
+        session, connection.user_id, drive_file, processing_plan
+    )
+    if unchanged is not None:
+        # Renames and moves do not change Drive's modified time, so check metadata too.
+        if _refresh_metadata(unchanged, drive_file):
+            session.commit()
+            logger.info("Document %s renamed or moved; metadata updated", drive_file.id)
+        else:
+            logger.info("Document %s unchanged since last index; skipped", drive_file.id)
         return DocumentSyncResult("skipped")
 
     ingested = False
@@ -313,6 +371,13 @@ def run_initial_sync(
             discovery.complete,
         )
 
+        if discovery.complete:
+            # Only a complete listing proves a document left the folders; a partial
+            # listing must never delete anything.
+            _remove_unlisted_documents(
+                session, run, connection.user_id, {file.id for file in discovery.files}
+            )
+
         if not discovery.files:
             status = PARTIALLY_FAILED if not discovery.complete else COMPLETED
             return _finish(
@@ -399,11 +464,19 @@ def run_incremental_sync(
             ]
         else:
             files = []
+        in_scope_ids = {file.id for file in files}
+        # Docs that now live outside the selected folders (moved away) leave the index.
+        _remove_documents(
+            session,
+            run,
+            connection.user_id,
+            [file.id for file in candidates if file.id not in in_scope_ids],
+        )
         run.documents_discovered = len(files)
         _mark_progress(session, run)
         logger.info(
             "Change feed listed %d files; %d are Docs in selected folders "
-            "(removals and moves out of scope are not handled yet)",
+            "(removed and trashed files are not handled yet)",
             len(latest),
             len(files),
         )

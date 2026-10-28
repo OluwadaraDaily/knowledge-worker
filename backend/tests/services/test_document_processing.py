@@ -18,6 +18,10 @@ from app.services.document_processing.embeddings import EmbeddingProvider
 class FakeSession:
     def __init__(self) -> None:
         self.commits = 0
+        self.executed: list[object] = []
+
+    def execute(self, statement: object) -> None:
+        self.executed.append(statement)
 
     def commit(self) -> None:
         self.commits += 1
@@ -109,6 +113,11 @@ def test_create_document_chunk_set_embeds_missing_vectors_and_marks_ready(
     assert chunk.embedding == [1.0, 2.0]
     assert len(calls) == 2
     assert session.commits == 2
+    # Chunk sets for older content versions of this document are deleted.
+    [stale_cleanup] = session.executed
+    sql = str(stale_cleanup)
+    assert sql.startswith("DELETE FROM document_chunk_sets")
+    assert "document_chunk_sets.content_hash !=" in sql
 
 
 def test_create_document_chunk_set_rerun_skips_chunks_that_already_have_vectors(
