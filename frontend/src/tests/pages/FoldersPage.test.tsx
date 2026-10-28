@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../App'
@@ -29,14 +35,31 @@ function stubApi({
 }) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const path = url.replace(/^.*\/api\/v1/, '')
-    const reply =
+    const reply: Reply =
       init?.method === 'PUT'
         ? typeof save === 'function'
           ? save(String(init.body))
           : save
-        : path === '/drive/folders/tree'
-          ? tree
-          : selected
+        : init?.method === 'POST' && path === '/drive/sync'
+          ? {
+              status: 202,
+              body: {
+                id: 'run-1',
+                status: 'pending',
+                documents_discovered: 0,
+                documents_indexed: 0,
+                documents_skipped: 0,
+                documents_failed: 0,
+                started_at: null,
+                completed_at: null,
+                error_message: null,
+              },
+            }
+          : path === '/drive/sync/runs/latest'
+            ? { status: 404 }
+            : path === '/drive/folders/tree'
+              ? tree
+              : selected
     return Promise.resolve({
       ok: reply.status < 400,
       status: reply.status,
@@ -83,7 +106,7 @@ describe('FoldersPage', () => {
     expect(within(chips).getByText('Research')).toBeVisible()
   })
 
-  it('reloads the saved selection and saves a change', async () => {
+  it('saves a changed selection, starts a sync, and shows its progress', async () => {
     const fetchMock = stubApi({
       selected: { status: 200, body: [{ id: 'projects', name: 'Projects' }] },
       save: (body) => ({ status: 200, body: JSON.parse(body).folders }),
@@ -92,12 +115,22 @@ describe('FoldersPage', () => {
 
     await screen.findByText('1 folder selected · Saved')
     expect(checkbox('Projects')).toBeChecked()
-    expect(screen.getByRole('button', { name: 'Save folders' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save and sync' })).toBeDisabled()
 
     fireEvent.click(checkbox('Notes'))
-    fireEvent.click(screen.getByRole('button', { name: 'Save folders' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save and sync' }))
 
-    expect(await screen.findByText('2 folders selected · Saved')).toBeVisible()
+    expect(
+      await screen.findByRole('heading', { name: 'Sources' }),
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            init?.method === 'POST' && String(url).endsWith('/drive/sync'),
+        ),
+      ).toBe(true),
+    )
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     expect(JSON.parse(String(put?.[1]?.body))).toEqual({
       folders: [
@@ -112,7 +145,7 @@ describe('FoldersPage', () => {
     renderFolders()
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Projects' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save folders' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save and sync' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not save your folders.',

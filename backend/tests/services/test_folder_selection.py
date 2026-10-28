@@ -76,13 +76,24 @@ def test_replace_selected_folders_updates_adds_and_removes_sources() -> None:
     assert "UPDATE sync_states SET change_page_token" in str(clear_token)
 
 
-def test_removing_folders_keeps_the_incremental_bookmark() -> None:
+def test_removing_a_folder_also_forces_a_full_sync() -> None:
     user_id = uuid4()
     keep = IndexedFolder(user_id=user_id, google_folder_id="keep", name="Keep")
     remove = IndexedFolder(user_id=user_id, google_folder_id="remove", name="Remove")
     session = SelectionSession([keep, remove])
 
     replace_selected_folders(cast(Session, session), user_id, [("keep", "Keep")])
+
+    [clear_token] = session.executed
+    assert "UPDATE sync_states SET change_page_token" in str(clear_token)
+
+
+def test_renaming_only_keeps_the_incremental_bookmark() -> None:
+    user_id = uuid4()
+    keep = IndexedFolder(user_id=user_id, google_folder_id="keep", name="Old")
+    session = SelectionSession([keep])
+
+    replace_selected_folders(cast(Session, session), user_id, [("keep", "New")])
 
     assert session.executed == []
 

@@ -33,18 +33,21 @@ def replace_selected_folders(
         session.scalars(select(IndexedFolder).where(IndexedFolder.user_id == user_id)).all()
     )
     requested = dict(folders)
+    removed_any = False
 
     for folder in existing:
         requested_name = requested.pop(folder.google_folder_id, None)
         if requested_name is None:
             session.delete(folder)
+            removed_any = True
             continue
         folder.name = requested_name
         folder.enabled = True
 
-    if requested:
-        # New folders hold Docs the change feed will never report, so the next sync
-        # must be a full one: drop the incremental bookmark in the same commit.
+    if requested or removed_any:
+        # The change feed only reports Docs that changed: it never lists the existing
+        # Docs of an added folder, nor flags Docs of a removed one. Only a full sync can
+        # reconcile the index, so drop the incremental bookmark in the same commit.
         session.execute(
             update(SyncState).where(SyncState.user_id == user_id).values(change_page_token=None)
         )
