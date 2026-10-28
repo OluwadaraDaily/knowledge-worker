@@ -222,6 +222,25 @@ describe('SourcesPage', () => {
     )
   })
 
+  it('retries loading folders after a failed request', async () => {
+    stubApi({
+      'GET /drive/folders/selected': [
+        { status: 500, body: {} },
+        { status: 200, body: [{ id: 'f1', name: 'Writing' }] },
+      ],
+      'GET /drive/sync/runs/latest': [{ status: 200, body: run() }],
+    })
+    renderSources()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your folders.',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByText('Writing')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('asks to reconnect when Google access is gone', async () => {
     stubApi({
       'GET /drive/folders/selected': [{ status: 401, body: {} }],

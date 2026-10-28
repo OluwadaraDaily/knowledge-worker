@@ -10,6 +10,34 @@ import { ApiError } from '../lib/api'
 const linkClass =
   'rounded-sm text-sm text-accent no-underline hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
+/** A failed load with a retry, e.g. when the backend was briefly unreachable. */
+function LoadError({
+  message,
+  onRetry,
+  retrying,
+}: {
+  message: string
+  onRetry: () => void
+  retrying: boolean
+}) {
+  return (
+    <p
+      role="alert"
+      className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"
+    >
+      {message}
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={retrying}
+        className={`cursor-pointer border-0 bg-transparent p-0 disabled:cursor-wait disabled:opacity-60 ${linkClass}`}
+      >
+        {retrying ? 'Retrying…' : 'Try again'}
+      </button>
+    </p>
+  )
+}
+
 export function SourcesPage() {
   const folders = useQuery({
     queryKey: ['selected-folders'],
@@ -51,16 +79,19 @@ export function SourcesPage() {
               className="h-32 animate-pulse rounded-xl bg-hover motion-reduce:animate-none"
               aria-hidden="true"
             />
+          ) : latestRun.isError ? (
+            <LoadError
+              message="Could not load sync status."
+              onRetry={() => void latestRun.refetch()}
+              retrying={latestRun.isFetching}
+            />
           ) : (
             <SyncPanel
               run={latestRun.data ?? null}
               onSync={() => sync.mutate()}
               starting={sync.isPending}
               canSync={hasFolders}
-              error={
-                syncError ??
-                (latestRun.isError ? 'Could not load sync status.' : null)
-              }
+              error={syncError}
             />
           )}
 
@@ -79,9 +110,11 @@ export function SourcesPage() {
             {folders.isPending ? (
               <p className="m-0 text-sm text-muted">Loading folders…</p>
             ) : folders.isError ? (
-              <p className="m-0 text-sm text-muted" role="alert">
-                Could not load your folders.
-              </p>
+              <LoadError
+                message="Could not load your folders."
+                onRetry={() => void folders.refetch()}
+                retrying={folders.isFetching}
+              />
             ) : hasFolders ? (
               <ul className="m-0 list-none divide-y divide-border rounded-xl border border-border bg-surface p-0">
                 {folders.data.map((folder) => (
