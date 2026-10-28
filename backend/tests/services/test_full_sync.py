@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import ClauseElement
 
 from app.core.config import Settings
 from app.db.models.chunking_method import ChunkingMethod
@@ -45,10 +46,12 @@ class FakeSession:
         self.rollbacks = 0
         self.added: list[object] = []
         self.executed: list[str] = []
+        self.parameters: list[dict[str, object]] = []
         self.rows_deleted = 0
 
-    def execute(self, statement: object) -> SimpleNamespace:
+    def execute(self, statement: ClauseElement) -> SimpleNamespace:
         self.executed.append(str(statement))
+        self.parameters.append(statement.compile().params)
         return SimpleNamespace(rowcount=self.rows_deleted)
 
     def scalar(self, _statement: object) -> object:
@@ -652,10 +655,11 @@ def test_incremental_sync_processes_only_changed_docs_in_selected_folders(
     assert result.sync_type == "incremental"
     assert result.documents_discovered == 2
     assert state.change_page_token == "new"
-    # The doc moved out of the selected folders leaves the index.
+    # Docs moved out of the selected folders, binned, or deleted leave the index.
     [removal] = session.executed
     assert removal.startswith("DELETE FROM documents")
-    assert "google_file_id IN" in removal
+    [parameters] = session.parameters
+    assert set(parameters["google_file_id_1"]) == {"outside", "removed"}  # type: ignore[call-overload]
     assert result.documents_deleted == 1
 
 

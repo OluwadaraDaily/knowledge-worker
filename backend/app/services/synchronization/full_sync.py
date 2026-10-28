@@ -196,7 +196,7 @@ def _record_removed(session: Session, run: SyncRun, result: Result[Any]) -> None
     run.documents_deleted += removed
     session.commit()
     if removed:
-        logger.info("Removed %d documents that are no longer in the selected folders", removed)
+        logger.info("Removed %d documents that were deleted or left the selected folders", removed)
 
 
 def _mark_progress(session: Session, run: SyncRun) -> None:
@@ -465,18 +465,23 @@ def run_incremental_sync(
         else:
             files = []
         in_scope_ids = {file.id for file in files}
-        # Docs that now live outside the selected folders (moved away) leave the index.
+        # Leaves the index: Docs that were binned, deleted, or are no longer owned
+        # (file is None) and Docs moved outside the selected folders. Ids of files that
+        # were never indexed, such as folders or PDFs, match nothing and delete nothing.
         _remove_documents(
             session,
             run,
             connection.user_id,
-            [file.id for file in candidates if file.id not in in_scope_ids],
+            [
+                file_id
+                for file_id, file in latest.items()
+                if file is None or file_id not in in_scope_ids
+            ],
         )
         run.documents_discovered = len(files)
         _mark_progress(session, run)
         logger.info(
-            "Change feed listed %d files; %d are Docs in selected folders "
-            "(removed and trashed files are not handled yet)",
+            "Change feed listed %d files; %d are Docs in selected folders",
             len(latest),
             len(files),
         )
