@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import main as main_module
 from app.core.logging import configure_logging
 from app.main import create_app
 
@@ -65,3 +66,35 @@ def test_logs_are_written_to_the_configured_file_once(
     assert len(logger.handlers) == 2
     line = log_file.read_text(encoding="utf-8").strip()
     assert line.endswith("WARNING [req=-] app.test: Written to disk")
+
+
+def test_startup_releases_sync_runs_interrupted_by_a_restart(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class FakeSession:
+        def __init__(self, _engine: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeSession":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            pass
+
+    monkeypatch.setattr(main_module, "get_engine", lambda: object())
+    monkeypatch.setattr(main_module, "Session", FakeSession)
+    monkeypatch.setattr(main_module, "fail_interrupted_sync_runs", lambda _session: 2)
+
+    with caplog.at_level(logging.INFO, logger="app"), TestClient(create_app()):
+        pass
+
+    assert "Marked 2 interrupted sync runs as failed" in caplog.text
+
+
+def test_startup_recovery_is_skipped_without_a_database(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="app"), TestClient(create_app()):
+        pass
+
+    assert "Skipped interrupted-sync recovery: RuntimeError" in caplog.text

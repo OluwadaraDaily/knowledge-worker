@@ -25,6 +25,7 @@ from app.integrations.google.interfaces import (
     GoogleDriveFile,
     GoogleDriveFolder,
 )
+from app.services.auth.credentials import GoogleCredentialError
 from app.services.document_processing.chunking import FixedTokenChunker
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
@@ -744,3 +745,49 @@ def test_incremental_sync_falls_back_to_a_full_sync_when_the_feed_fails(
 
     assert full_runs == [run]
     assert result.sync_type == "initial"
+
+
+def test_startup_recovery_fails_runs_left_running_by_a_previous_process() -> None:
+    session = FakeSession([])
+    session.rows_deleted = 2  # rowcount of the UPDATE
+
+    assert full_sync.fail_interrupted_sync_runs(cast(Session, session)) == 2
+
+    [statement] = session.executed
+    assert statement.startswith("UPDATE sync_runs SET status")
+    assert session.commits == 1
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_sync_asks_to_reconnect_when_google_access_has_lapsed(
+    monkeypatch: pytest.MonkeyPatch, incremental: bool
+) -> None:
+    def lapsed(*_args: object) -> object:
+        raise GoogleCredentialError("Google refresh token is unavailable")
+
+    processed: list[str] = []
+    connection, run, state = _incremental_setup(monkeypatch, (), processed)
+    monkeypatch.setattr(full_sync, "list_all_drive_changes", lapsed)
+    monkeypatch.setattr(full_sync, "list_selected_folders", lapsed)
+
+    if incremental:
+        result = full_sync.run_incremental_sync(
+            cast(Session, FakeSession([])),
+            Settings(),
+            connection,
+            cast(EmbeddingProvider, FakeProvider()),
+            run,
+            state,
+        )
+    else:
+        result = run_initial_sync(
+            cast(Session, FakeSession([])),
+            Settings(),
+            connection,
+            cast(EmbeddingProvider, FakeProvider()),
+            run,
+        )
+
+    assert result.status == FAILED
+    assert result.error_message == full_sync.RECONNECT_MESSAGE
+    assert state.change_page_token == "old"

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, Result, delete, select
+from sqlalchemy import CursorResult, Result, delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -77,6 +77,25 @@ def _failure_reason(error: Exception) -> str:
 
 class SyncAlreadyRunningError(RuntimeError):
     """Raised when a user tries to start a second sync before the first ends."""
+
+
+def fail_interrupted_sync_runs(session: Session) -> int:
+    """Mark runs left pending/running by a previous process as failed.
+
+    shortcut: assumes a single backend process (true for this local app); with several
+    workers, one starting up would fail another's live runs. Move to per-worker leases then.
+    """
+    result = session.execute(
+        update(SyncRun)
+        .where(SyncRun.status.in_((PENDING, RUNNING)))
+        .values(
+            status=FAILED,
+            error_message="Interrupted by a server restart. Sync again.",
+            completed_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
+    return cast(CursorResult[Any], result).rowcount
 
 
 def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
