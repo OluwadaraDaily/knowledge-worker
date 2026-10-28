@@ -82,6 +82,14 @@ class GoogleDocumentResponse(BaseModel):
     web_url: str | None
 
 
+class SyncFailureResponse(BaseModel):
+    google_file_id: str
+    title: str
+    web_url: str | None
+    stage: str
+    reason: str
+
+
 class SyncRunResponse(BaseModel):
     id: UUID
     status: str
@@ -95,6 +103,7 @@ class SyncRunResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     error_message: str | None
+    failures: list[SyncFailureResponse] = Field(default_factory=list)
 
 
 google_drive_router = APIRouter(prefix="/drive")

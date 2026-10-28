@@ -17,10 +17,12 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.sync_state import SyncState
 from app.db.models.user import User
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveFile
+from app.integrations.openai.client import OpenAIError
 from app.services.auth.credentials import GoogleCredentialError
 from app.services.document_processing.chunking import FixedTokenChunker, HeadingAwareChunker
 from app.services.document_processing.document_processing import create_document_chunk_set
@@ -57,6 +59,20 @@ DocumentSyncStatus = Literal["indexed", "skipped", "failed"]
 class DocumentSyncResult:
     status: DocumentSyncStatus
     ingested: bool = False
+    # Set for failures: where it failed and a safe reason code shown to the user.
+    stage: Literal["ingestion", "indexing"] | None = None
+    reason: str | None = None
+
+
+def _failure_reason(error: Exception) -> str:
+    """Map an exception to a short code that is safe to store and show."""
+    if isinstance(error, GoogleApiError):
+        return error.kind
+    if isinstance(error, GoogleCredentialError):
+        return "authentication"
+    if isinstance(error, OpenAIError):
+        return f"embedding_{error.kind}"
+    return "unexpected"
 
 
 class SyncAlreadyRunningError(RuntimeError):
@@ -246,7 +262,9 @@ def _sync_document(
                 drive_file.name,
                 ingestion.error_kind,
             )
-            return DocumentSyncResult("failed")
+            return DocumentSyncResult(
+                "failed", stage="ingestion", reason=ingestion.error_kind or "unexpected"
+            )
 
         ingested = True
         document = session.scalar(
@@ -271,15 +289,13 @@ def _sync_document(
             chunker,
             provider,
         )
-    except Exception:
+    except Exception as error:
         session.rollback()
-        logger.exception(
-            "Document %s (%r) failed %s",
-            drive_file.id,
-            drive_file.name,
-            "indexing" if ingested else "ingestion",
+        stage: Literal["ingestion", "indexing"] = "indexing" if ingested else "ingestion"
+        logger.exception("Document %s (%r) failed %s", drive_file.id, drive_file.name, stage)
+        return DocumentSyncResult(
+            "failed", ingested=ingested, stage=stage, reason=_failure_reason(error)
         )
-        return DocumentSyncResult("failed", ingested=ingested)
     logger.info("Document %s indexed into %d chunks", drive_file.id, len(chunks))
     return DocumentSyncResult("indexed", ingested=True)
 
@@ -532,6 +548,16 @@ def _process_documents(
             run.documents_skipped += 1
         else:
             run.documents_failed += 1
+            session.add(
+                SyncRunFailure(
+                    sync_run_id=run.id,
+                    google_file_id=drive_file.id,
+                    title=drive_file.name,
+                    web_url=drive_file.web_url,
+                    stage=result.stage or "ingestion",
+                    reason=result.reason or "unexpected",
+                )
+            )
         _mark_progress(session, run)
 
 

@@ -2,9 +2,19 @@ import { API_BASE, ApiError } from '../../lib/api'
 
 export type SelectedFolder = { id: string; name: string }
 
+export type SyncFailure = {
+  google_file_id: string
+  title: string
+  web_url: string | null
+  stage: 'ingestion' | 'indexing'
+  reason: string
+}
+
 export type SyncRun = {
   id: string
   status: 'pending' | 'running' | 'completed' | 'partially_failed' | 'failed'
+  sync_type?: 'initial' | 'incremental'
+  failures?: SyncFailure[]
   documents_discovered: number
   documents_indexed: number
   documents_skipped: number

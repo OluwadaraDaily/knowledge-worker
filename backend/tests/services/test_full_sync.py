@@ -17,6 +17,7 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.sync_state import SyncState
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import (
@@ -234,6 +235,12 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
     assert result.documents_deleted == 0
     assert result.documents_failed == 1
     assert result.completed_at is not None
+    [failure] = [item for item in session.added if isinstance(item, SyncRunFailure)]
+    assert (failure.google_file_id, failure.stage, failure.reason) == (
+        "doc-2",
+        "ingestion",
+        "transient",
+    )
     assert session.commits >= 5
 
 
@@ -262,7 +269,7 @@ def test_document_ingestion_failure_logs_which_document_and_why(
 
     result = _sync_one(_file("doc-2"), FakeSession([]))
 
-    assert result == full_sync.DocumentSyncResult("failed")
+    assert result == full_sync.DocumentSyncResult("failed", stage="ingestion", reason="rate_limit")
     assert "Document doc-2 ('doc-2') failed ingestion: rate_limit" in caplog.text
 
 
@@ -286,7 +293,10 @@ def test_document_indexing_crash_logs_traceback_and_rolls_back(
 
     result = _sync_one(_file("doc-3"), session)
 
-    assert result == full_sync.DocumentSyncResult("failed", ingested=True)
+    # Unknown errors get a generic code; their text stays in the log only.
+    assert result == full_sync.DocumentSyncResult(
+        "failed", ingested=True, stage="indexing", reason="unexpected"
+    )
     assert session.rollbacks == 1
     assert "Document doc-3 ('doc-3') failed indexing" in caplog.text
     assert "embedding service exploded" in caplog.text

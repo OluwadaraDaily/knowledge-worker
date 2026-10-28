@@ -10,6 +10,7 @@ from .indexed_folder import IndexedFolder
 from .oauth_state import OAuthState
 from .processing_plan import ProcessingPlan
 from .sync_run import SyncRun
+from .sync_run_failure import SyncRunFailure
 from .sync_state import SyncState
 from .user import User
 
@@ -26,6 +27,7 @@ __all__ = [
     "OAuthState",
     "ProcessingPlan",
     "SyncRun",
+    "SyncRunFailure",
     "SyncState",
     "User",
 ]

@@ -68,6 +68,49 @@ describe('SourcesPage', () => {
     ).toHaveAttribute('href', '/sources/folders')
   })
 
+  it('lists failed documents with a plain-language reason', async () => {
+    stubApi({
+      ...folders(),
+      'GET /drive/sync/runs/latest': [
+        {
+          status: 200,
+          body: run({
+            status: 'partially_failed',
+            sync_type: 'incremental',
+            documents_failed: 1,
+            failures: [
+              {
+                google_file_id: 'doc-9',
+                title: 'Budget 2026',
+                web_url: 'https://docs.google.com/document/d/doc-9/edit',
+                stage: 'ingestion',
+                reason: 'rate_limit',
+              },
+            ],
+          }),
+        },
+      ],
+    })
+    renderSources()
+
+    expect(
+      await screen.findByText('Last synced 1 minute ago · checked for changes'),
+    ).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Show 1 failed document' }),
+    )
+
+    expect(screen.getByRole('link', { name: 'Budget 2026' })).toHaveAttribute(
+      'href',
+      'https://docs.google.com/document/d/doc-9/edit',
+    )
+    expect(
+      screen.getByText(
+        'Google is limiting requests. Sync again in a few minutes.',
+      ),
+    ).toBeVisible()
+  })
+
   it('starts a sync and follows its progress until it completes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const fetchMock = stubApi({

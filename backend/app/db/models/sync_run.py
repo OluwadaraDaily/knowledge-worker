@@ -2,10 +2,11 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
 from .common import created_at_column, timestamp_column, updated_at_column, uuid_primary_key
+from .sync_run_failure import SyncRunFailure
 
 
 class SyncRun(Base):
@@ -46,3 +47,7 @@ class SyncRun(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = created_at_column()
     updated_at: Mapped[datetime] = updated_at_column()
+    # Loaded with the run so status responses can list failed documents.
+    failures: Mapped[list[SyncRunFailure]] = relationship(
+        lazy="selectin", order_by=SyncRunFailure.created_at
+    )

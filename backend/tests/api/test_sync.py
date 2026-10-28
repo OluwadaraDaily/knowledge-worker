@@ -9,6 +9,7 @@ from app.api.dependencies.embeddings import get_embedding_provider
 from app.api.routes import google_drive as google_drive_module
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.session import get_session
 from app.main import create_app
 from app.services.document_processing.embeddings import EmbeddingProvider
@@ -107,6 +108,11 @@ def test_start_sync_rejects_a_second_concurrent_run(monkeypatch: pytest.MonkeyPa
 def test_latest_sync_run_returns_the_newest_run_or_404() -> None:
     connection = _connection()
     run = _run(connection.user_id)
+    run.failures = [
+        SyncRunFailure(
+            google_file_id="doc-9", title="Budget", stage="ingestion", reason="rate_limit"
+        )
+    ]
 
     found = _client_call(
         SyncSession(connection, run), "GET", "/api/v1/drive/sync/runs/latest", connection
@@ -117,6 +123,15 @@ def test_latest_sync_run_returns_the_newest_run_or_404() -> None:
 
     assert found.status_code == 200
     assert found.json()["id"] == str(run.id)
+    assert found.json()["failures"] == [
+        {
+            "google_file_id": "doc-9",
+            "title": "Budget",
+            "web_url": None,
+            "stage": "ingestion",
+            "reason": "rate_limit",
+        }
+    ]
     assert missing.status_code == 404
     assert missing.json() == {"detail": "No synchronization has run yet"}
 

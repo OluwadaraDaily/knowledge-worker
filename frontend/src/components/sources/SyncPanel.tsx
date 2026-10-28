@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 
 import { isActive } from './api'
+import { FailedDocuments } from './FailedDocuments'
 import type { SyncRun } from './api'
 import { timeAgo } from '../../lib/time'
 
@@ -16,7 +17,9 @@ function summary(run: SyncRun | null) {
   }
   const when = run.completed_at ? timeAgo(run.completed_at) : ''
   if (run.status === 'failed') return `Last sync failed ${when}`.trim()
-  return `Last synced ${when}`.trim()
+  const kind =
+    run.sync_type === 'incremental' ? ' · checked for changes' : ' · full sync'
+  return `Last synced ${when}`.trim() + (run.sync_type ? kind : '')
 }
 
 function Stat({ label, value }: { label: string; value: number }) {
@@ -104,6 +107,10 @@ export function SyncPanel({
           <Stat label="Unchanged" value={run.documents_skipped} />
           <Stat label="Failed" value={run.documents_failed} />
         </dl>
+      )}
+
+      {run && !active && (run.failures?.length ?? 0) > 0 && (
+        <FailedDocuments failures={run.failures ?? []} />
       )}
 
       {(error || (run && !active && run.error_message)) && (
