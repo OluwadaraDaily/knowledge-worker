@@ -292,7 +292,16 @@ def _sync_document(
     except Exception as error:
         session.rollback()
         stage: Literal["ingestion", "indexing"] = "indexing" if ingested else "ingestion"
-        logger.exception("Document %s (%r) failed %s", drive_file.id, drive_file.name, stage)
+        if isinstance(error, OpenAIError) and error.kind == "authentication":
+            # A configuration problem, not a code bug: say exactly what to fix, no traceback.
+            logger.error(
+                "Document %s failed %s: OpenAI rejected the API key; "
+                "set a valid OPENAI_API_KEY in .env and restart the backend",
+                drive_file.id,
+                stage,
+            )
+        else:
+            logger.exception("Document %s (%r) failed %s", drive_file.id, drive_file.name, stage)
         return DocumentSyncResult(
             "failed", ingested=ingested, stage=stage, reason=_failure_reason(error)
         )

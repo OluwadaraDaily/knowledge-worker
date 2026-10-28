@@ -12,11 +12,15 @@ const REASONS: Record<string, string> = {
   malformed: 'Google returned this document in a form the app could not read.',
   processing: 'The document content could not be read.',
   embedding_authentication:
-    'OpenAI rejected the API key. Check OPENAI_API_KEY.',
-  embedding_rate_limit: 'OpenAI is limiting requests. Sync again later.',
-  embedding_transient: 'OpenAI had a temporary problem. Sync again.',
-  embedding_upstream: 'OpenAI could not index this document. Sync again.',
-  embedding_malformed: 'OpenAI returned an unexpected response. Sync again.',
+    'The indexing service rejected its API key. Check the server configuration.',
+  embedding_rate_limit:
+    'The indexing service is limiting requests. Sync again later.',
+  embedding_transient:
+    'The indexing service had a temporary problem. Sync again.',
+  embedding_upstream:
+    'The indexing service could not process this document. Sync again.',
+  embedding_malformed:
+    'The indexing service returned an unexpected response. Sync again.',
 }
 
 function describeFailure(reason: string) {
