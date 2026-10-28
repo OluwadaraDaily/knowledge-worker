@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { useState } from 'react'
 
+import { DangerZone } from '../components/settings/DangerZone'
 import { API_BASE, ApiError } from '../lib/api'
 import {
   CONNECTION_QUERY_KEY,
@@ -170,6 +171,13 @@ function GoogleAccount() {
 }
 
 export function SettingsPage() {
+  // Shares the cache with GoogleAccount; deletion needs a live connection.
+  const connection = useQuery({
+    queryKey: CONNECTION_QUERY_KEY,
+    queryFn: fetchConnection,
+    retry: false,
+  })
+
   return (
     <div className="flex flex-col gap-8 pt-6 md:pt-10">
       <header>
@@ -189,6 +197,7 @@ export function SettingsPage() {
         </h2>
         <GoogleAccount />
       </section>
+      {connection.data?.connected && <DangerZone />}
     </div>
   )
 }

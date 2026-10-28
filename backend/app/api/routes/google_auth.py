@@ -13,6 +13,7 @@ from app.api.dependencies.google import (
 from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
+from app.services.account_deletion import delete_all_user_data
 from app.services.auth.credentials import GoogleCredentialError, persist_google_credentials
 from app.services.auth.oauth import (
     OAuthExchangeError,
@@ -24,6 +25,7 @@ from app.services.google_drive.google_connections import (
     disconnect_google_connection,
     verify_google_drive_connection,
 )
+from app.services.synchronization.full_sync import SyncAlreadyRunningError
 
 
 class GoogleConnectionStatus(BaseModel):
@@ -149,6 +151,24 @@ def disconnect_google(
 ) -> Response:
     if connection is not None:
         disconnect_google_connection(session, connection)
+    response = Response(status_code=204)
+    response.delete_cookie(GOOGLE_CONNECTION_COOKIE)
+    return response
+
+
+@google_auth_router.delete(
+    "/data",
+    status_code=204,
+    summary="Revoke Google access and delete all locally stored data",
+)
+def delete_all_data(
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> Response:
+    try:
+        delete_all_user_data(session, get_settings(), connection)
+    except SyncAlreadyRunningError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     response = Response(status_code=204)
     response.delete_cookie(GOOGLE_CONNECTION_COOKIE)
     return response

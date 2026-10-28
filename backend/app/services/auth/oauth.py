@@ -14,6 +14,7 @@ from app.db.models.oauth_state import OAuthState
 OAUTH_AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 OAUTH_STATE_TTL = timedelta(minutes=10)
 
 
@@ -49,6 +50,15 @@ class GoogleOAuthClient:
             },
             "Google access-token refresh failed",
         )
+
+    def revoke(self, token: str) -> None:
+        """Revoke a token; revoking a refresh token also ends its access tokens."""
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                response = client.post(GOOGLE_REVOKE_URL, data={"token": token})
+                response.raise_for_status()
+        except httpx.HTTPError as error:
+            raise OAuthExchangeError("Google token revocation failed") from error
 
     def user_info(self, access_token: str) -> dict[str, object]:
         try:

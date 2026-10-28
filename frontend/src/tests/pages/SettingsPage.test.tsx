@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../App'
@@ -30,7 +30,9 @@ const connected = {
 
 function renderSettings() {
   window.history.replaceState({}, '', '/settings')
-  render(<App router={createAppRouter()} />)
+  const router = createAppRouter()
+  render(<App router={router} />)
+  return router
 }
 
 describe('SettingsPage', () => {
@@ -109,6 +111,56 @@ describe('SettingsPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not reach the workspace service.',
+    )
+  })
+
+  it('deletes all data only after typing DELETE, then returns to setup', async () => {
+    const fetchMock = stubApi({
+      ...connected,
+      'GET /auth/google/verify': { status: 200 },
+      'DELETE /auth/google/data': { status: 204 },
+    })
+    const router = renderSettings()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete all my data' }),
+    )
+    const confirm = screen.getByRole('button', { name: 'Delete everything' })
+    expect(confirm).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText(/to confirm/), {
+      target: { value: 'delete' },
+    })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/to confirm/), {
+      target: { value: 'DELETE' },
+    })
+    fireEvent.click(confirm)
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/setup'))
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE'),
+    ).toHaveLength(1)
+  })
+
+  it('explains when deletion is refused during a sync', async () => {
+    stubApi({
+      ...connected,
+      'GET /auth/google/verify': { status: 200 },
+      'DELETE /auth/google/data': { status: 409 },
+    })
+    renderSettings()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete all my data' }),
+    )
+    fireEvent.change(screen.getByLabelText(/to confirm/), {
+      target: { value: 'DELETE' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete everything' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A sync is running. Wait for it to finish, then try again.',
     )
   })
 })

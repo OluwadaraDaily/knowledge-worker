@@ -9,11 +9,14 @@ import os
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.db.models.chunk import Chunk
 from app.db.models.document import Document
+from app.db.models.document_chunk_set import DocumentChunkSet
+from app.db.models.document_content import DocumentContent
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.user import User
 from app.db.session import get_test_engine
@@ -124,3 +127,31 @@ def test_hybrid_search_combines_vector_and_keyword_results(session: Session) -> 
     results = search_hybrid(session, user.id, "mars", plan, TopicProvider(), top_k=2)
 
     assert results[0].heading == "Planets"
+
+
+def test_deleting_a_user_cascades_through_every_dependent_table(session: Session) -> None:
+    user, _plan = _indexed_document(session)
+    document_ids = list(session.scalars(select(Document.id).where(Document.user_id == user.id)))
+    chunk_set_ids = list(
+        session.scalars(
+            select(DocumentChunkSet.id).where(DocumentChunkSet.document_id.in_(document_ids))
+        )
+    )
+    assert document_ids and chunk_set_ids
+
+    session.execute(delete(User).where(User.id == user.id))
+    session.flush()
+
+    remaining = (
+        select(func.count()).select_from(Document).where(Document.id.in_(document_ids)),
+        select(func.count())
+        .select_from(DocumentContent)
+        .where(DocumentContent.document_id.in_(document_ids)),
+        select(func.count())
+        .select_from(DocumentChunkSet)
+        .where(DocumentChunkSet.id.in_(chunk_set_ids)),
+        select(func.count())
+        .select_from(Chunk)
+        .where(Chunk.document_chunk_set_id.in_(chunk_set_ids)),
+    )
+    assert [session.scalar(query) for query in remaining] == [0, 0, 0, 0]

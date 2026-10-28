@@ -19,6 +19,9 @@
   --c-accent-hover: #4338ca;
   --c-accent-fg: #ffffff;
   --c-accent-soft: #eef0fe;
+  --c-danger: #b42318;
+  --c-danger-hover: #912018;
+  --c-danger-fg: #ffffff;
 }
 
 :root.dark {
@@ -35,6 +38,9 @@
   --c-accent-hover: #a5b4fc;
   --c-accent-fg: #0f1033;
   --c-accent-soft: #1f2142;
+  --c-danger: #f97066;
+  --c-danger-hover: #fda29b;
+  --c-danger-fg: #2a0a08;
 }
 
 @theme inline {
@@ -50,6 +56,9 @@
   --color-accent-hover: var(--c-accent-hover);
   --color-accent-fg: var(--c-accent-fg);
   --color-accent-soft: var(--c-accent-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-hover: var(--c-danger-hover);
+  --color-danger-fg: var(--c-danger-fg);
 }
 
 @theme {
