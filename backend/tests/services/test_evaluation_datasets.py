@@ -1,0 +1,113 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from app.services.evaluation.datasets import (
+    EvaluationDatasetError,
+    load_evaluation_dataset,
+)
+
+SAMPLE = Path(__file__).parents[2] / "evals" / "sample.jsonl"
+
+
+def _question(**overrides: object) -> dict[str, object]:
+    return {
+        "question": "When was the company founded?",
+        "reference_answer": "It was founded in 2015.",
+        "category": "direct_fact",
+        "sources": [{"google_file_id": "doc-1", "keywords": ["2015", "founded"]}],
+        **overrides,
+    }
+
+
+def _write(tmp_path: Path, *lines: str) -> Path:
+    path = tmp_path / "my-docs.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_loads_questions_with_trimmed_text_and_a_content_hash(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        json.dumps(_question(question="  When was the company founded?  ")),
+        "",
+        json.dumps(
+            _question(
+                category="spanning",
+                sources=[
+                    {"google_file_id": "doc-1", "keywords": ["2015"]},
+                    {"google_file_id": "doc-2", "keywords": ["Avery"]},
+                ],
+            )
+        ),
+    )
+
+    dataset = load_evaluation_dataset(path)
+
+    assert dataset.name == "my-docs"
+    assert dataset.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert len(dataset.questions) == 2
+    assert dataset.questions[0].question == "When was the company founded?"
+    assert [source.google_file_id for source in dataset.questions[1].sources] == [
+        "doc-1",
+        "doc-2",
+    ]
+
+
+def test_committed_sample_dataset_is_valid() -> None:
+    assert load_evaluation_dataset(SAMPLE).questions
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("{not json", "line 2: invalid JSON"),
+        (json.dumps(_question(category="direct-fact")), "line 2: category:"),
+        (json.dumps(_question(reference_answer="  ")), "line 2: reference_answer:"),
+        (json.dumps(_question(sources=[])), "line 2: sources:"),
+        (
+            json.dumps(_question(sources=[{"google_file_id": "doc-1", "keywords": [" "]}])),
+            "line 2: sources.0.keywords.0:",
+        ),
+        (
+            json.dumps(
+                _question(
+                    sources=[
+                        {"google_file_id": "doc-1", "keywords": ["a"]},
+                        {"google_file_id": "doc-1", "keywords": ["b"]},
+                    ]
+                )
+            ),
+            "each google_file_id may appear only once",
+        ),
+        (json.dumps(_question(keywords=["a"])), "line 2: keywords: Extra inputs"),
+        ("[]", "line 2: line:"),
+    ],
+)
+def test_rejects_an_invalid_line_with_its_number(tmp_path: Path, line: str, expected: str) -> None:
+    path = _write(tmp_path, json.dumps(_question()), line)
+
+    with pytest.raises(EvaluationDatasetError, match=expected):
+        load_evaluation_dataset(path)
+
+
+def test_error_messages_do_not_echo_private_content(tmp_path: Path) -> None:
+    path = _write(tmp_path, json.dumps(_question(question="secret salary question", category="x")))
+
+    with pytest.raises(EvaluationDatasetError) as error:
+        load_evaluation_dataset(path)
+
+    assert "secret salary" not in str(error.value)
+
+
+def test_rejects_an_empty_missing_or_non_utf8_file(tmp_path: Path) -> None:
+    with pytest.raises(EvaluationDatasetError, match="has no questions"):
+        load_evaluation_dataset(_write(tmp_path, ""))
+    with pytest.raises(EvaluationDatasetError, match="Cannot read"):
+        load_evaluation_dataset(tmp_path / "missing.jsonl")
+    binary = tmp_path / "binary.jsonl"
+    binary.write_bytes(b"\xff\xfe")
+    with pytest.raises(EvaluationDatasetError, match="not UTF-8"):
+        load_evaluation_dataset(binary)

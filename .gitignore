@@ -14,3 +14,7 @@ __pycache__/
 
 # Local application logs
 backend/logs/
+
+# Private evaluation questions; only the sanitized sample is committed
+/backend/evals/*
+!/backend/evals/sample.jsonl

@@ -1,0 +1,90 @@
+"""Load evaluation questions from a local JSONL file, one question per line."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+MAX_QUESTION_LENGTH = 4000  # matches the chat API's limit
+
+Text = Annotated[str, Field(min_length=1)]
+Category = Literal[
+    "direct_fact",
+    "temporal",
+    "spanning",
+    "comparative",
+    "numerical",
+    "relationship",
+    "holistic",
+]
+
+
+class EvaluationDatasetError(ValueError):
+    pass
+
+
+class ExpectedSource(BaseModel):
+    """A Google Doc that should be retrieved, and words its relevant chunk should contain."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    google_file_id: Text
+    keywords: tuple[Text, ...] = Field(min_length=1)
+
+
+class EvaluationQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
+    reference_answer: Text
+    category: Category
+    sources: tuple[ExpectedSource, ...] = Field(min_length=1)
+
+    @field_validator("sources")
+    @classmethod
+    def _unique_sources(cls, sources: tuple[ExpectedSource, ...]) -> tuple[ExpectedSource, ...]:
+        if len({source.google_file_id for source in sources}) != len(sources):
+            raise ValueError("each google_file_id may appear only once")
+        return sources
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationDataset:
+    name: str
+    # Identifies the exact question set a run used; any edit to the file changes it.
+    sha256: str
+    questions: tuple[EvaluationQuestion, ...]
+
+
+def load_evaluation_dataset(path: Path) -> EvaluationDataset:
+    try:
+        content = path.read_bytes()
+        lines = content.decode("utf-8").splitlines()
+    except OSError as error:
+        raise EvaluationDatasetError(f"Cannot read {path}: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise EvaluationDatasetError(f"{path.name} is not UTF-8 text") from error
+
+    questions = []
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            questions.append(EvaluationQuestion.model_validate(json.loads(line)))
+        except json.JSONDecodeError as error:
+            raise EvaluationDatasetError(f"{path.name} line {number}: invalid JSON") from error
+        except ValidationError as error:
+            # Field locations and messages only: the inputs are private document content.
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in issue['loc']) or 'line'}: {issue['msg']}"
+                for issue in error.errors()
+            )
+            raise EvaluationDatasetError(f"{path.name} line {number}: {problems}") from error
+    if not questions:
+        raise EvaluationDatasetError(f"{path.name} has no questions")
+    return EvaluationDataset(
+        name=path.stem, sha256=hashlib.sha256(content).hexdigest(), questions=tuple(questions)
+    )
