@@ -1,5 +1,6 @@
 import hashlib
 import json
+import traceback
 from pathlib import Path
 
 import pytest
@@ -101,13 +102,22 @@ def test_rejects_an_invalid_line_with_its_number(tmp_path: Path, line: str, expe
         load_evaluation_dataset(path)
 
 
-def test_error_messages_do_not_echo_private_content(tmp_path: Path) -> None:
-    path = _write(tmp_path, json.dumps(_question(question="secret salary question", category="x")))
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"question": "secret salary question", "category": "x"},
+        {"question": "secret salary question " * 200},
+    ],
+)
+def test_errors_and_tracebacks_do_not_echo_private_content(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    path = _write(tmp_path, json.dumps(_question(**overrides)))
 
     with pytest.raises(EvaluationDatasetError) as error:
         load_evaluation_dataset(path)
 
-    assert "secret salary" not in str(error.value)
+    assert "secret salary" not in "".join(traceback.format_exception(error.value))
 
 
 def test_rejects_an_empty_missing_or_non_utf8_file(tmp_path: Path) -> None:

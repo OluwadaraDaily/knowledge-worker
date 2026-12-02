@@ -85,7 +85,8 @@ def load_evaluation_dataset(path: Path) -> EvaluationDataset:
                 f"{'.'.join(str(part) for part in issue['loc']) or 'line'}: {issue['msg']}"
                 for issue in error.errors()
             )
-            raise EvaluationDatasetError(f"{path.name} line {number}: {problems}") from error
+            # from None: a chained ValidationError would print the private input in tracebacks.
+            raise EvaluationDatasetError(f"{path.name} line {number}: {problems}") from None
         if question.id in lines_by_id:
             raise EvaluationDatasetError(
                 f"{path.name} line {number}: id is already used on line {lines_by_id[question.id]}"
