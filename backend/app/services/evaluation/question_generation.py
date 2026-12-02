@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -19,15 +20,24 @@ MIN_DOCUMENT_CHARACTERS = 200  # shorter Docs rarely hold a checkable fact
 # shortcut: one Doc per prompt, so no spanning or comparative questions; add multi-Doc prompts
 # when the dataset needs them.
 SINGLE_DOCUMENT_CATEGORIES = ("direct_fact", "temporal", "numerical", "relationship", "holistic")
+MAX_KEYWORDS = 3  # more keywords rarely all fall in one chunk
+# A question that points at "the document" is ambiguous across many similar Docs.
+NOT_STANDALONE = re.compile(
+    r"\b(the|this) (document|text|passage|author|writer|article|essay|devotional|entry|journal"
+    r"|review|post|note)\b",
+    re.IGNORECASE,
+)
 
 SYSTEM_PROMPT = f"""You write questions that test a search system over a person's documents.
 Read the document and write the requested number of questions that it answers.
 Rules:
-- Each question must make sense without the document, as a person would ask it.
+- Each question must make sense on its own, as a person searching many similar documents
+  would ask it. Never write "the document", "the passage", "the author", "the devotional" or
+  similar. Name the subject, the people, the date or the Bible passage instead.
 - Use only facts in the document.
 - category is one of: {", ".join(SINGLE_DOCUMENT_CATEGORIES)}. Use different categories.
-- keywords are 1 to 3 short phrases copied exactly, character for character, from the passage
-  that answers the question.
+- keywords are 1 to 3 distinctive phrases (never a single common word) copied exactly,
+  character for character, from the passage that answers the question.
 Reply with JSON only:
 {{"questions": [{{"question": "...", "reference_answer": "...", "category": "...",
 "keywords": ["..."]}}]}}"""
@@ -96,6 +106,11 @@ def _draft(provider: LLMProvider, document: SourceDocument, wanted: int) -> list
 
 def _accept(draft: object, document: SourceDocument, question_id: str) -> EvaluationQuestion | None:
     if not isinstance(draft, dict):
+        return None
+    keywords, text = draft.get("keywords"), draft.get("question")
+    if isinstance(keywords, list) and len(keywords) > MAX_KEYWORDS:
+        return None
+    if isinstance(text, str) and NOT_STANDALONE.search(text):
         return None
     try:
         question = EvaluationQuestion.model_validate(

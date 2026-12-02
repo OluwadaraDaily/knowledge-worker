@@ -85,13 +85,21 @@ def test_rejects_drafts_that_fail_the_schema_or_the_keyword_check() -> None:
         _draft(question=""),
         _draft(keywords=[]),
         "not an object",
+        _draft(keywords=["Avery", "founded", "choir", "2015"]),  # too many to share a chunk
+        _draft(question="When was the choir founded, according to the document?"),
+        _draft(question="What does This Devotional say about the choir?"),
+        _draft(question="When did Avery's documentary on the choir start?"),  # kept
     ]
     provider = FakeProvider({"long": {"questions": drafts}})
 
-    result = generate_questions(cast(LLMProvider, provider), [DOCS[0]], 6)
+    result = generate_questions(cast(LLMProvider, provider), [DOCS[0]], 10)
 
-    assert [q.sources[0].keywords for q in result.questions] == [("Avery founded",), ("2015",)]
-    assert result.rejected == 4
+    assert [q.sources[0].keywords for q in result.questions] == [
+        ("Avery founded",),
+        ("2015",),
+        ("2015",),
+    ]
+    assert result.rejected == 7
 
 
 @pytest.mark.parametrize(
