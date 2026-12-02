@@ -4,7 +4,7 @@ PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend build db-up migrate \
-	seed-processing-plan
+	seed-processing-plan check-eval-dataset generate-eval-questions
 
 help:
 	@printf '%s\n' \
@@ -19,7 +19,9 @@ help:
 		'build          Build the frontend for production' \
 		'db-up          Start local services from Docker Compose' \
 		'migrate        Apply database migrations' \
-		'seed-processing-plan  Create and activate the default processing plan'
+		'seed-processing-plan  Create and activate the default processing plan' \
+		'check-eval-dataset    Check an evaluation dataset (DATASET=backend/evals/<file>.jsonl)' \
+		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -72,3 +74,11 @@ migrate:
 
 seed-processing-plan:
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.seed_processing_plan
+
+check-eval-dataset:
+	@test -n "$(DATASET)" || { echo 'Usage: make check-eval-dataset DATASET=backend/evals/<file>.jsonl'; exit 2; }
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.check_eval_dataset $(DATASET)
+
+generate-eval-questions:
+	@test -n "$(OUTPUT)" || { echo 'Usage: make generate-eval-questions OUTPUT=backend/evals/<new>.jsonl [COUNT=30]'; exit 2; }
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.generate_eval_questions $(OUTPUT) $(COUNT)

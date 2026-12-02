@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -98,3 +99,28 @@ def load_evaluation_dataset(path: Path) -> EvaluationDataset:
     return EvaluationDataset(
         name=path.stem, sha256=hashlib.sha256(content).hexdigest(), questions=tuple(questions)
     )
+
+
+def find_dataset_problems(
+    dataset: EvaluationDataset, contents_by_file_id: Mapping[str, str]
+) -> list[str]:
+    """Report expected sources that are not synced, and keywords missing from their text.
+
+    Messages name question ids and positions only, never question or document text.
+    """
+    problems = []
+    for question in dataset.questions:
+        for source_number, source in enumerate(question.sources, start=1):
+            content = contents_by_file_id.get(source.google_file_id)
+            if content is None:
+                problems.append(f"{question.id}: source {source_number} is not a synced document")
+                continue
+            # shortcut: checks the whole document, not one chunk; the runner checks chunks.
+            text = content.casefold()
+            for keyword_number, keyword in enumerate(source.keywords, start=1):
+                if keyword.casefold() not in text:
+                    problems.append(
+                        f"{question.id}: source {source_number}: "
+                        f"keyword {keyword_number} is not in the document"
+                    )
+    return problems
