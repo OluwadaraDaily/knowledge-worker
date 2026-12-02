@@ -38,6 +38,8 @@ class ExpectedSource(BaseModel):
 class EvaluationQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
+    # Stays the same when a question is edited, so results can be compared across runs.
+    id: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=100)
     question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
     reference_answer: Text
     category: Category
@@ -69,11 +71,12 @@ def load_evaluation_dataset(path: Path) -> EvaluationDataset:
         raise EvaluationDatasetError(f"{path.name} is not UTF-8 text") from error
 
     questions = []
+    lines_by_id: dict[str, int] = {}
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
         try:
-            questions.append(EvaluationQuestion.model_validate(json.loads(line)))
+            question = EvaluationQuestion.model_validate(json.loads(line))
         except json.JSONDecodeError as error:
             raise EvaluationDatasetError(f"{path.name} line {number}: invalid JSON") from error
         except ValidationError as error:
@@ -83,6 +86,12 @@ def load_evaluation_dataset(path: Path) -> EvaluationDataset:
                 for issue in error.errors()
             )
             raise EvaluationDatasetError(f"{path.name} line {number}: {problems}") from error
+        if question.id in lines_by_id:
+            raise EvaluationDatasetError(
+                f"{path.name} line {number}: id is already used on line {lines_by_id[question.id]}"
+            )
+        lines_by_id[question.id] = number
+        questions.append(question)
     if not questions:
         raise EvaluationDatasetError(f"{path.name} has no questions")
     return EvaluationDataset(

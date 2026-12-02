@@ -14,6 +14,7 @@ SAMPLE = Path(__file__).parents[2] / "evals" / "sample.jsonl"
 
 def _question(**overrides: object) -> dict[str, object]:
     return {
+        "id": "founding-year",
         "question": "When was the company founded?",
         "reference_answer": "It was founded in 2015.",
         "category": "direct_fact",
@@ -35,6 +36,7 @@ def test_loads_questions_with_trimmed_text_and_a_content_hash(tmp_path: Path) ->
         "",
         json.dumps(
             _question(
+                id="founder-and-year",
                 category="spanning",
                 sources=[
                     {"google_file_id": "doc-1", "keywords": ["2015"]},
@@ -48,7 +50,7 @@ def test_loads_questions_with_trimmed_text_and_a_content_hash(tmp_path: Path) ->
 
     assert dataset.name == "my-docs"
     assert dataset.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert len(dataset.questions) == 2
+    assert [question.id for question in dataset.questions] == ["founding-year", "founder-and-year"]
     assert dataset.questions[0].question == "When was the company founded?"
     assert [source.google_file_id for source in dataset.questions[1].sources] == [
         "doc-1",
@@ -64,6 +66,12 @@ def test_committed_sample_dataset_is_valid() -> None:
     ("line", "expected"),
     [
         ("{not json", "line 2: invalid JSON"),
+        (
+            json.dumps({k: v for k, v in _question().items() if k != "id"}),
+            "line 2: id: Field required",
+        ),
+        (json.dumps(_question(id="Founding Year")), "line 2: id: String should match"),
+        (json.dumps(_question()), "line 2: id is already used on line 1"),
         (json.dumps(_question(category="direct-fact")), "line 2: category:"),
         (json.dumps(_question(reference_answer="  ")), "line 2: reference_answer:"),
         (json.dumps(_question(sources=[])), "line 2: sources:"),
