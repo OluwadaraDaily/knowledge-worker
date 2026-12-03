@@ -71,3 +71,22 @@ there except [`evals/sample.jsonl`](evals/sample.jsonl), which shows the format.
    are not synced and keywords that are not in their document. It shows question ids and
    positions only, never the text of questions or documents. If it finds a problem, the
    exit code is 1.
+
+### Run an evaluation
+
+```bash
+make run-evaluation DATASET=backend/evals/my-docs.jsonl STRATEGY=hybrid
+```
+
+`STRATEGY` is `vector`, `keyword` or `hybrid`. `PLAN` selects a processing plan by name
+(default: the active plan), and `TOP_K` sets how many chunks to retrieve (default 10).
+A retrieved chunk is relevant when it is from an expected Doc and contains all of that
+source's keywords. Vector and hybrid runs send each question to the embedding model.
+
+Each run saves `backend/evals/runs/<UTC time>-<dataset>-<strategy>/`:
+
+- `dataset.jsonl`: an exact copy of the questions. To repeat the run, pass this file as
+  `DATASET` with the same `PLAN`, `STRATEGY` and `TOP_K`.
+- `run.json`: the configuration, the start and finish times, and for each question its id,
+  the rank of the first relevant chunk, the retrieved Doc IDs and chunk numbers, and the error
+  type if the question failed. It has no question or document text.
