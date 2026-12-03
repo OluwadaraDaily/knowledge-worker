@@ -157,7 +157,8 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     )
 
     assert exit_code == 0, stderr
-    assert "2 questions: 1 found in the top 5, 1 not found, 0 failed." in stdout
+    assert "2 questions: Hit@1 0.50, Hit@3 0.50, Hit@5 0.50, MRR 0.500" in stdout
+    assert "Not found in the top 5: q-2" in stdout
     [run_dir] = (tmp_path / "runs").iterdir()
     assert run_dir.name.endswith("-my-docs-vector")
     assert (run_dir / "dataset.jsonl").read_bytes() == path.read_bytes()
@@ -167,6 +168,7 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     assert record["processing_plan"]["name"] == "heading-aware-800"
     assert (record["strategy"], record["top_k"]) == ("vector", 5)
     assert record["started_at"] <= record["finished_at"]
+    assert record["metrics"]["hit_at"] == {"1": 0.5, "3": 0.5, "5": 0.5}
     assert [(r["id"], r["rank"], r["error"]) for r in record["results"]] == [
         ("q-1", 1, None),
         ("q-2", None, None),
@@ -187,7 +189,8 @@ def test_command_reports_failed_questions(tmp_path: Path, monkeypatch: pytest.Mo
     )
 
     assert exit_code == 0
-    assert "0 found in the top 10, 0 not found, 1 failed." in stdout
+    assert "Hit@10 0.00, MRR 0.000" in stdout
+    assert "Failed: q-1 (OpenAIError:transient)" in stdout
 
 
 def test_keyword_runs_do_not_need_an_embedding_provider(

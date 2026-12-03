@@ -87,6 +87,15 @@ Each run saves `backend/evals/runs/<UTC time>-<dataset>-<strategy>/`:
 
 - `dataset.jsonl`: an exact copy of the questions. To repeat the run, pass this file as
   `DATASET` with the same `PLAN`, `STRATEGY` and `TOP_K`.
-- `run.json`: the configuration, the start and finish times, and for each question its id,
+- `run.json`: the configuration, the start and finish times, the metrics, and for each question its id,
   the rank of the first relevant chunk, the retrieved Doc IDs and chunk numbers, and the error
   type if the question failed. It has no question or document text.
+
+The command prints and saves these metrics. Every question counts, so a question that is not
+found or that fails lowers each score:
+
+- **Hit@K** (K = 1, 3, 5, 10, up to `TOP_K`): the share of questions with a relevant chunk at
+  rank K or better.
+- **MRR**: the mean of 1/rank, with 0 for a question that is not found or that fails.
+- **Not found** and **Failed** list the question ids to look at, with the error type for each
+  failure.

@@ -22,6 +22,7 @@ from app.db.models.user import User
 from app.db.session import get_engine
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.evaluation.datasets import EvaluationDatasetError, load_evaluation_dataset
+from app.services.evaluation.metrics import calculate_metrics
 from app.services.evaluation.runner import RetrievedChunk, run_questions
 from app.services.retrieval.hybrid_retrieval import HybridSearchResult, search_hybrid
 from app.services.retrieval.keyword_retrieval import KeywordSearchResult, search_by_keyword
@@ -98,21 +99,26 @@ def main(
     run_dir.mkdir(parents=True, exist_ok=False)
     # The copy keeps the exact questions this run used; re-run by passing it as the dataset.
     (run_dir / "dataset.jsonl").write_bytes(args.dataset.read_bytes())
+    metrics = calculate_metrics(results, args.top_k)
     record = {
         "dataset": {"name": dataset.name, "sha256": dataset.sha256},
         **config,
         "started_at": started_at.isoformat(),
         "finished_at": finished_at.isoformat(),
+        "metrics": asdict(metrics),
         "results": [asdict(result) for result in results],
     }
     (run_dir / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
-    found = sum(result.rank is not None for result in results)
-    failed = sum(result.error is not None for result in results)
-    stdout.write(
-        f"{len(results)} questions: {found} found in the top {args.top_k}, "
-        f"{len(results) - found - failed} not found, {failed} failed.\nSaved {run_dir}\n"
-    )
+    hits = ", ".join(f"Hit@{k} {value:.2f}" for k, value in metrics.hit_at.items())
+    lines = [f"{metrics.questions} questions: {hits}, MRR {metrics.mrr:.3f}"]
+    if metrics.not_found:
+        lines.append(f"Not found in the top {args.top_k}: {', '.join(metrics.not_found)}")
+    if metrics.failed:
+        lines.append(
+            "Failed: " + ", ".join(f"{id} ({error})" for id, error in metrics.failed.items())
+        )
+    stdout.write("\n".join([*lines, f"Saved {run_dir}"]) + "\n")
     return 0
 
 
