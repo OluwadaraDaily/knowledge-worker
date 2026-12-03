@@ -9,8 +9,10 @@ from sqlalchemy.orm import Session
 from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
+from app.services.document_processing.chunking import BASELINE_FIXED_CONFIGURATIONS
 
 HEADING_AWARE_METHOD = "heading_aware"
+FIXED_TOKENS_METHOD = "fixed_tokens"
 DEFAULT_HEADING_AWARE_MAX_TOKENS = 800
 NAME_MAX_LENGTH = 100
 
@@ -212,6 +214,47 @@ def ensure_default_processing_plan(
         created=tuple(created),
         replaced_plan_name=replaced_plan_name,
     )
+
+
+def ensure_fixed_baseline_plan(
+    session: Session, baseline: str, embedding_method: EmbeddingMethod
+) -> ProcessingPlan:
+    """Create or reuse an inactive fixed-token plan that shares the given embeddings."""
+    configuration = BASELINE_FIXED_CONFIGURATIONS.get(baseline)
+    if configuration is None:
+        raise ProcessingPlanError(f"Unknown baseline chunking configuration: {baseline}")
+    chunk_size, chunk_overlap = configuration
+    chunking_method = _find_by_name(session, ChunkingMethod, baseline)
+    if chunking_method is None:
+        chunking_method = create_chunking_method(
+            session,
+            name=baseline,
+            method=FIXED_TOKENS_METHOD,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+    elif (chunking_method.method, chunking_method.chunk_size, chunking_method.chunk_overlap) != (
+        FIXED_TOKENS_METHOD,
+        chunk_size,
+        chunk_overlap,
+    ):
+        raise ProcessingPlanError(f"Chunking method {baseline!r} has different settings")
+
+    plan_name = f"{baseline}--{embedding_method.name}"
+    plan = _find_by_name(session, ProcessingPlan, plan_name)
+    if plan is None:
+        return create_processing_plan(
+            session,
+            name=plan_name,
+            chunking_method_id=chunking_method.id,
+            embedding_method_id=embedding_method.id,
+        )
+    if (plan.chunking_method_id, plan.embedding_method_id) != (
+        chunking_method.id,
+        embedding_method.id,
+    ):
+        raise ProcessingPlanError(f"Processing plan {plan_name!r} uses different methods")
+    return plan
 
 
 def _find_by_name[NamedModel: (ChunkingMethod, EmbeddingMethod, ProcessingPlan)](

@@ -73,6 +73,7 @@ def main(
                 "processing_plan": {
                     "id": str(plan.id),
                     "name": plan.name,
+                    "chunking_name": plan.chunking_method.name,
                     "chunking_method": plan.chunking_method.method,
                     "chunk_size": plan.chunking_method.chunk_size,
                     "chunk_overlap": plan.chunking_method.chunk_overlap,
@@ -95,7 +96,8 @@ def main(
     finished_at = datetime.now(UTC)
 
     stamp = started_at.strftime("%Y%m%dT%H%M%SZ")
-    run_dir = args.dataset.parent / "runs" / f"{stamp}-{dataset.name}-{args.strategy}"
+    chunking = config["processing_plan"]["chunking_name"]
+    run_dir = args.dataset.parent / "runs" / f"{stamp}-{dataset.name}-{chunking}-{args.strategy}"
     run_dir.mkdir(parents=True, exist_ok=False)
     # The copy keeps the exact questions this run used; re-run by passing it as the dataset.
     (run_dir / "dataset.jsonl").write_bytes(args.dataset.read_bytes())

@@ -5,7 +5,7 @@ PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend build db-up migrate \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
-	run-evaluation
+	run-evaluation index-baseline-plans
 
 help:
 	@printf '%s\n' \
@@ -23,7 +23,8 @@ help:
 		'seed-processing-plan  Create and activate the default processing plan' \
 		'check-eval-dataset    Check an evaluation dataset (DATASET=backend/evals/<file>.jsonl)' \
 		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)' \
-		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])'
+		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])' \
+		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -88,3 +89,6 @@ generate-eval-questions:
 run-evaluation:
 	@test -n "$(DATASET)" -a -n "$(STRATEGY)" || { echo 'Usage: make run-evaluation DATASET=backend/evals/<file>.jsonl STRATEGY=vector|keyword|hybrid [PLAN=<name>] [TOP_K=10]'; exit 2; }
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.run_evaluation $(DATASET) --strategy $(STRATEGY) $(if $(PLAN),--plan $(PLAN)) $(if $(TOP_K),--top-k $(TOP_K))
+
+index-baseline-plans:
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.index_baseline_plans

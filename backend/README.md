@@ -83,7 +83,7 @@ make run-evaluation DATASET=backend/evals/my-docs.jsonl STRATEGY=hybrid
 A retrieved chunk is relevant when it is from an expected Doc and contains all of that
 source's keywords. Vector and hybrid runs send each question to the embedding model.
 
-Each run saves `backend/evals/runs/<UTC time>-<dataset>-<strategy>/`:
+Each run saves `backend/evals/runs/<UTC time>-<dataset>-<chunking>-<strategy>/`:
 
 - `dataset.jsonl`: an exact copy of the questions. To repeat the run, pass this file as
   `DATASET` with the same `PLAN`, `STRATEGY` and `TOP_K`.
@@ -99,3 +99,19 @@ found or that fails lowers each score:
 - **MRR**: the mean of 1/rank, with 0 for a question that is not found or that fails.
 - **Not found** and **Failed** list the question ids to look at, with the error type for each
   failure.
+
+### Compare chunking baselines
+
+Sync indexes only the active plan. To compare chunking, index the stored Docs under the fixed
+`500/50` and `1000/100` plans, then run the same dataset against each plan. The fixed plans use
+the active plan's embedding model, so only the chunking differs. Run the indexing again after
+each sync: it reuses unchanged chunks and re-chunks changed Docs.
+
+```bash
+make index-baseline-plans
+make run-evaluation DATASET=backend/evals/my-docs.jsonl STRATEGY=vector PLAN=heading-aware-800--text-embedding-3-small-1536
+make run-evaluation DATASET=backend/evals/my-docs.jsonl STRATEGY=vector PLAN=fixed-500-50--text-embedding-3-small-1536
+make run-evaluation DATASET=backend/evals/my-docs.jsonl STRATEGY=vector PLAN=fixed-1000-100--text-embedding-3-small-1536
+```
+
+Fixed sizes count whitespace-separated words, not model tokens.

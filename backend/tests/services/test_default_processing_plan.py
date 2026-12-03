@@ -16,6 +16,7 @@ from app.services.document_processing.processing_plans import (
     ProcessingPlanError,
     activate_processing_plan,
     ensure_default_processing_plan,
+    ensure_fixed_baseline_plan,
 )
 
 MODEL = "text-embedding-3-small"
@@ -226,3 +227,38 @@ def test_command_reports_a_missing_database_url(monkeypatch: pytest.MonkeyPatch)
 
     assert exit_code == 1
     assert "DATABASE_URL is not configured" in stderr.getvalue()
+
+
+def test_baseline_plan_is_created_inactive_and_shares_the_embeddings() -> None:
+    session = FakeSession()
+    _seed(session)
+    [embedding] = [row for row in session.rows if isinstance(row, EmbeddingMethod)]
+
+    plan = ensure_fixed_baseline_plan(cast(Session, session), "fixed-500-50", embedding)
+    again = ensure_fixed_baseline_plan(cast(Session, session), "fixed-500-50", embedding)
+
+    assert again is plan
+    assert plan.name == "fixed-500-50--text-embedding-3-small-1536"
+    assert plan.embedding_method_id == embedding.id
+    assert not plan.is_active
+    assert [p.name for p in session.plans() if p.is_active] == [PLAN_NAME]
+    chunking = cast(ChunkingMethod | None, session.get(ChunkingMethod, plan.chunking_method_id))
+    assert chunking is not None
+    assert (chunking.method, chunking.chunk_size, chunking.chunk_overlap) == (
+        "fixed_tokens",
+        500,
+        50,
+    )
+
+
+def test_baseline_plan_rejects_unknown_names_and_conflicting_methods() -> None:
+    session = FakeSession()
+    embedding = EmbeddingMethod(name="e", model=MODEL, dimensions=1536)
+    session.add(embedding)
+    session.add(ChunkingMethod(name="fixed-1000-100", method="fixed_tokens", chunk_size=900))
+
+    with pytest.raises(ProcessingPlanError, match="Unknown baseline"):
+        ensure_fixed_baseline_plan(cast(Session, session), "fixed-200-20", embedding)
+    with pytest.raises(ProcessingPlanError, match="different settings"):
+        ensure_fixed_baseline_plan(cast(Session, session), "fixed-1000-100", embedding)
+    assert session.plans() == []

@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from app.db.models.chunking_method import ChunkingMethod
+
 
 @dataclass(frozen=True, slots=True)
 class DocumentChunk:
@@ -120,3 +122,14 @@ def baseline_fixed_chunker(name: str) -> FixedTokenChunker:
     if configuration is None:
         raise ValueError(f"Unknown baseline chunking configuration: {name}")
     return FixedTokenChunker(*configuration)
+
+
+def chunker_for(method: ChunkingMethod) -> FixedTokenChunker | HeadingAwareChunker:
+    """Build the chunker that a stored chunking method describes."""
+    if method.method == "fixed_tokens":
+        if method.chunk_size is None:
+            raise ValueError("Fixed-token chunking methods require chunk_size")
+        return FixedTokenChunker(method.chunk_size, method.chunk_overlap or 0)
+    if method.method == "heading_aware":
+        return HeadingAwareChunker(method.chunk_size or 800)
+    raise ValueError("Unsupported chunking method")

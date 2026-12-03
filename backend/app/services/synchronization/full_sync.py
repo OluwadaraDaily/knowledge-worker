@@ -25,6 +25,7 @@ from app.integrations.google.interfaces import GoogleDriveFile
 from app.integrations.openai.client import OpenAIError
 from app.services.auth.credentials import GoogleCredentialError
 from app.services.document_processing.chunking import FixedTokenChunker, HeadingAwareChunker
+from app.services.document_processing.chunking import chunker_for as _chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.processing_plans import get_active_processing_plan
@@ -138,17 +139,6 @@ def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
     session.add(run)
     session.commit()
     return run
-
-
-def _chunker_for(processing_plan: ProcessingPlan) -> FixedTokenChunker | HeadingAwareChunker:
-    method = processing_plan.chunking_method
-    if method.method == "fixed_tokens":
-        if method.chunk_size is None:
-            raise ValueError("Fixed-token chunking methods require chunk_size")
-        return FixedTokenChunker(method.chunk_size, method.chunk_overlap or 0)
-    if method.method == "heading_aware":
-        return HeadingAwareChunker(method.chunk_size or 800)
-    raise ValueError("Unsupported chunking method")
 
 
 def _unchanged_indexed_document(
@@ -555,7 +545,7 @@ def _process_documents(
 ) -> None:
     """Ingest and index each file, committing run counters after every document."""
     processing_plan = get_active_processing_plan(session)
-    chunker = _chunker_for(processing_plan)
+    chunker = _chunker_for(processing_plan.chunking_method)
     folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
     for drive_file in files:
         result = _sync_document(

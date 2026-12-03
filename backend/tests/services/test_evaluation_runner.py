@@ -102,7 +102,9 @@ def test_failed_questions_are_recorded_and_the_run_continues(tmp_path: Path) -> 
 PLAN = SimpleNamespace(
     id=UUID(int=1),
     name="heading-aware-800",
-    chunking_method=SimpleNamespace(method="heading_aware", chunk_size=800, chunk_overlap=None),
+    chunking_method=SimpleNamespace(
+        name="heading-aware-800", method="heading_aware", chunk_size=800, chunk_overlap=None
+    ),
     embedding_method=SimpleNamespace(model="text-embedding-3-small", dimensions=1536),
 )
 
@@ -160,7 +162,7 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     assert "2 questions: Hit@1 0.50, Hit@3 0.50, Hit@5 0.50, MRR 0.500" in stdout
     assert "Not found in the top 5: q-2" in stdout
     [run_dir] = (tmp_path / "runs").iterdir()
-    assert run_dir.name.endswith("-my-docs-vector")
+    assert run_dir.name.endswith("-my-docs-heading-aware-800-vector")
     assert (run_dir / "dataset.jsonl").read_bytes() == path.read_bytes()
     record_text = (run_dir / "run.json").read_text(encoding="utf-8")
     record = json.loads(record_text)
