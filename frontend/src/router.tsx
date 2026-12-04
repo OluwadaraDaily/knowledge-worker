@@ -7,6 +7,7 @@ import {
 
 import { AppShell } from './components/layout/AppShell'
 import { AskPage } from './pages/AskPage'
+import { EvalsPage } from './pages/EvalsPage'
 import { FoldersPage } from './pages/FoldersPage'
 import { HomeRedirect } from './pages/HomeRedirect'
 import { SettingsPage } from './pages/SettingsPage'
@@ -56,6 +57,12 @@ const foldersRoute = createRoute({
   component: FoldersPage,
 })
 
+const evalsRoute = createRoute({
+  getParentRoute: () => appShellRoute,
+  path: '/evals',
+  component: EvalsPage,
+})
+
 const settingsRoute = createRoute({
   getParentRoute: () => appShellRoute,
   path: '/settings',
@@ -69,6 +76,7 @@ const routeTree = rootRoute.addChildren([
     askRoute,
     sourcesRoute,
     foldersRoute,
+    evalsRoute,
     settingsRoute,
   ]),
 ])
