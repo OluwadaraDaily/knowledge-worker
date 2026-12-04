@@ -66,3 +66,8 @@
 
 - Use the Codex `frontend-design` skill for all frontend UI development and redesign work in this project.
 - Read and apply its visual-direction, typography, layout, responsive, accessibility, and interaction guidance before implementing frontend changes.
+
+## 13. Check usage before deleting code
+
+- Before calling a function, endpoint, or type unused, search the whole repository with `rg` from the root, including `frontend/src`, tests, and calls through a module (`module.function(...)`).
+- Do not rely on `grep --include=*.py` under zsh (the glob fails silently) or on piping results through `head`.
