@@ -222,3 +222,35 @@ def test_switching_plans_and_back_reuses_the_first_plans_chunks(session: Session
     # An edit in Drive while plan B was active means plan A must process the Doc again.
     edited = replace(drive_file, modified_at=modified_at + timedelta(days=1))
     assert _unchanged_indexed_document(session, user.id, edited, plan_a) is None
+
+
+def test_keyword_search_matches_natural_questions_not_every_word(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    # Every word used to be required, so a full question like this matched nothing.
+    results = search_by_keyword(session, user.id, "What do coral reefs protect?", plan, top_k=5)
+
+    assert [result.heading for result in results] == ["Oceans"]
+
+
+def test_keyword_search_stems_words(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    # The chunk says "storms"; the question says "storm".
+    results = search_by_keyword(session, user.id, "Is there a storm on Mars?", plan, top_k=5)
+
+    assert [result.heading for result in results] == ["Planets"]
+
+
+def test_keyword_search_ranks_chunks_matching_more_words_first(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    results = search_by_keyword(session, user.id, "red dust or reefs", plan, top_k=5)
+
+    assert [result.heading for result in results] == ["Planets", "Oceans"]
+
+
+def test_keyword_search_with_only_stop_words_returns_nothing(session: Session) -> None:
+    user, plan = _indexed_document(session)
+
+    assert search_by_keyword(session, user.id, "what is the", plan, top_k=5) == ()

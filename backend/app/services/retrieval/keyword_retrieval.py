@@ -2,7 +2,8 @@ import logging
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, select
+from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -34,13 +35,18 @@ def search_by_keyword(
     *,
     top_k: int = 10,
 ) -> tuple[KeywordSearchResult, ...]:
-    """Search chunk headings and content using PostgreSQL full-text search."""
+    """Rank chunks by how many of the query's meaningful words they contain."""
     if not query.strip():
         raise ValueError("query must not be empty")
     if top_k <= 0:
         raise ValueError("top_k must be positive")
 
-    query_vector = func.plainto_tsquery("simple", query)
+    # plainto_tsquery parses user text safely and drops stop words; swapping its ANDs
+    # for ORs lets a chunk match any meaningful word, and ts_rank_cd ranks chunks that
+    # match more of them higher. Requiring every word matched almost no full questions.
+    query_vector = cast(
+        func.replace(cast(func.plainto_tsquery("english", query), Text), "&", "|"), TSQUERY
+    )
     matches = Chunk.search_vector.op("@@")(query_vector)
     rank = func.ts_rank_cd(Chunk.search_vector, query_vector).label("rank")
     statement = (
