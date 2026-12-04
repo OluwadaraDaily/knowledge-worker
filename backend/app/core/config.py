@@ -2,10 +2,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
 
 
 class Settings(BaseSettings):
@@ -13,7 +14,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         # The repo-root .env, wherever the command runs from (repo root, backend/, an IDE).
-        env_file=BACKEND_DIR.parent / ".env",
+        env_file=REPO_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -45,6 +46,19 @@ class Settings(BaseSettings):
         AnyHttpUrl("http://localhost:5173"),
         AnyHttpUrl("http://127.0.0.1:5173"),
     ]
+
+    # Relative paths are read from the repo root, like .env itself, whatever the cwd.
+    @field_validator("log_file")
+    @classmethod
+    def _log_file_from_repo_root(cls, value: str) -> str:
+        if not value:  # empty turns file logging off
+            return value
+        return str(REPO_ROOT / value)  # an absolute value is kept as it is
+
+    @field_validator("evals_dir")
+    @classmethod
+    def _evals_dir_from_repo_root(cls, value: Path) -> Path:
+        return REPO_ROOT / value
 
 
 @lru_cache(maxsize=1)

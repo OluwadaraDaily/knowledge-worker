@@ -71,3 +71,19 @@ def test_settings_read_the_repo_root_env_file_from_any_directory(
     assert env_file.is_absolute()
     assert (env_file.parent / ".env.example").is_file()  # the repository root
     assert Settings().test_database_url != "from-the-working-directory"
+
+
+def test_relative_log_and_evals_paths_are_read_from_the_repo_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # From backend/, "backend/logs/app.log" used to land in backend/backend/logs.
+    monkeypatch.chdir(tmp_path)
+    repo_root = Path(str(Settings.model_config["env_file"])).parent
+
+    relative = Settings(log_file="backend/logs/app.log", evals_dir=Path("backend/evals"))
+    absolute = Settings(log_file=str(tmp_path / "app.log"), evals_dir=tmp_path)
+
+    assert relative.log_file == str(repo_root / "backend" / "logs" / "app.log")
+    assert relative.evals_dir == repo_root / "backend" / "evals"
+    assert (absolute.log_file, absolute.evals_dir) == (str(tmp_path / "app.log"), tmp_path)
+    assert Settings(log_file="").log_file == ""  # file logging stays off
