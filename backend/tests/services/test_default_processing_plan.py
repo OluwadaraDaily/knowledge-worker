@@ -33,6 +33,7 @@ class FakeSession:
         self.fail_commit = fail_commit
         self.rollbacks = 0
         self.active_states_at_flush: list[int] = []
+        self.executed: list[str] = []
 
     def __enter__(self) -> "FakeSession":
         return self
@@ -61,6 +62,9 @@ class FakeSession:
         if "name_1" in params:
             return [row for row in rows if row.name == params["name_1"]]
         return [row for row in rows if isinstance(row, ProcessingPlan) and row.is_active]
+
+    def execute(self, statement: object) -> None:
+        self.executed.append(str(statement))
 
     def flush(self) -> None:
         self.active_states_at_flush.append(self._active_count())
@@ -115,6 +119,8 @@ def test_seed_is_idempotent_and_reuses_existing_rows() -> None:
     assert len(session.rows) == row_count
     assert result.created == ()
     assert result.replaced_plan_name is None
+    # Re-seeding the plan that is already active must not force a full sync.
+    assert len(session.executed) == 1
 
 
 def test_seed_replaces_another_active_plan_and_reports_it() -> None:
@@ -134,6 +140,9 @@ def test_seed_replaces_another_active_plan_and_reports_it() -> None:
 
     assert result.replaced_plan_name == "experiment"
     assert [plan.name for plan in session.plans() if plan.is_active] == [PLAN_NAME]
+    # The next sync must be a full one so every Doc gets chunks under the new plan.
+    [reset] = session.executed
+    assert reset.startswith("UPDATE sync_states SET change_page_token")
 
 
 def test_activation_writes_deactivations_before_the_new_active_plan() -> None:

@@ -7,6 +7,8 @@ inside a transaction that is always rolled back.
 
 import os
 from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, func, inspect, select
@@ -20,12 +22,17 @@ from app.db.models.document_content import DocumentContent
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.user import User
 from app.db.session import get_test_engine
-from app.services.document_processing.chunking import HeadingAwareChunker
+from app.integrations.google.interfaces import GoogleDriveFile
+from app.services.document_processing.chunking import HeadingAwareChunker, chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
-from app.services.document_processing.processing_plans import ensure_default_processing_plan
+from app.services.document_processing.processing_plans import (
+    ensure_default_processing_plan,
+    ensure_fixed_baseline_plan,
+)
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.vector_retrieval import search_by_vector
+from app.services.synchronization.full_sync import _unchanged_indexed_document
 
 CONTENT = "# Planets\nMars has red dust storms.\n\n# Oceans\nCoral reefs shelter fish."
 
@@ -155,3 +162,63 @@ def test_deleting_a_user_cascades_through_every_dependent_table(session: Session
         .where(Chunk.document_chunk_set_id.in_(chunk_set_ids)),
     )
     assert [session.scalar(query) for query in remaining] == [0, 0, 0, 0]
+
+
+class CountingProvider(TopicProvider):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def embed(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
+        self.calls += 1
+        return super().embed(texts)
+
+
+def test_switching_plans_and_back_reuses_the_first_plans_chunks(session: Session) -> None:
+    user, plan_a = _indexed_document(session)
+    document = session.scalars(select(Document).where(Document.user_id == user.id)).one()
+    modified_at = datetime(2026, 1, 1, tzinfo=UTC)
+    document.google_modified_at = modified_at
+    document.content_hash = "integration-hash"
+    session.add(
+        DocumentContent(
+            document_id=document.id,
+            content=CONTENT,
+            content_hash="integration-hash",
+            extracted_at=modified_at,
+        )
+    )
+    session.flush()
+    drive_file = GoogleDriveFile(
+        id=document.google_file_id,
+        name=document.title,
+        mime_type=document.mime_type,
+        parents=(),
+        created_at=None,
+        modified_at=modified_at,
+        web_url=None,
+    )
+    plan_b = ensure_fixed_baseline_plan(session, "fixed-500-50", plan_a.embedding_method)
+
+    # Plan B has no chunks for this Doc yet, so a sync under B must process it.
+    assert _unchanged_indexed_document(session, user.id, drive_file, plan_b) is None
+    create_document_chunk_set(
+        session,
+        document,
+        CONTENT,
+        "integration-hash",
+        plan_b,
+        chunker_for(plan_b.chunking_method),
+        TopicProvider(),
+    )
+
+    # Back on plan A with unchanged content: skipped, and nothing is embedded again.
+    assert _unchanged_indexed_document(session, user.id, drive_file, plan_a) is document
+    provider = CountingProvider()
+    create_document_chunk_set(
+        session, document, CONTENT, "integration-hash", plan_a, HeadingAwareChunker(), provider
+    )
+    assert provider.calls == 0
+
+    # An edit in Drive while plan B was active means plan A must process the Doc again.
+    edited = replace(drive_file, modified_at=modified_at + timedelta(days=1))
+    assert _unchanged_indexed_document(session, user.id, edited, plan_a) is None

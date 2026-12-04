@@ -2,13 +2,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
+from app.db.models.sync_state import SyncState
 from app.services.document_processing.chunking import BASELINE_FIXED_CONFIGURATIONS
 
 HEADING_AWARE_METHOD = "heading_aware"
@@ -266,6 +267,10 @@ def _find_by_name[NamedModel: (ChunkingMethod, EmbeddingMethod, ProcessingPlan)]
 def _deactivate_all(session: Session) -> None:
     for plan in session.scalars(select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True))):
         plan.is_active = False
+    # Incremental syncs only process edited Docs, so the new active plan would never get
+    # chunks for the rest. Dropping every bookmark makes the next sync a full one; Docs
+    # already indexed under that plan are still skipped there.
+    session.execute(update(SyncState).values(change_page_token=None))
     # Write deactivations before any activation so the one-active-plan index never sees two.
     session.flush()
 
