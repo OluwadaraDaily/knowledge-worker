@@ -1,10 +1,12 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { LoadError, linkClass } from '../components/LoadError'
 import { fetchRun, fetchRuns } from '../components/evals/api'
+import type { EvaluationJob } from '../components/evals/api'
 import { CompareTable } from '../components/evals/CompareTable'
+import { NewRunForm } from '../components/evals/NewRunForm'
 import { RunPicker } from '../components/evals/RunPicker'
 import { MAX_COMPARED, defaultSelection } from '../components/evals/runs'
 import { ApiError } from '../lib/api'
@@ -42,6 +44,15 @@ export function EvalsPage() {
   const mixedVersions =
     new Set(compared.map((run) => run.dataset_sha256)).size > 1
 
+  const queryClient = useQueryClient()
+  const showFinishedRun = (job: EvaluationJob) => {
+    void queryClient.invalidateQueries({ queryKey: ['eval-runs'] })
+    if (job.run_id === null) return
+    // The new run joins what is compared now; the oldest column makes room if full.
+    setChosenDataset(job.dataset_name)
+    setChosenRuns([job.run_id, ...selected].slice(0, MAX_COMPARED))
+  }
+
   const toggleRun = (id: string) =>
     setChosenRuns(
       selected.includes(id)
@@ -62,6 +73,21 @@ export function EvalsPage() {
           See which setup ranks the right passage first for your test questions.
         </p>
       </header>
+
+      {!disconnected && (
+        <section
+          aria-labelledby="new-run-heading"
+          className="flex flex-col gap-2"
+        >
+          <h2
+            id="new-run-heading"
+            className="m-0 text-base font-semibold text-text"
+          >
+            New run
+          </h2>
+          <NewRunForm preferredDataset={dataset} onFinished={showFinishedRun} />
+        </section>
+      )}
 
       {disconnected ? (
         <p
@@ -86,11 +112,8 @@ export function EvalsPage() {
         />
       ) : allRuns.length === 0 ? (
         <p className="m-0 text-sm text-muted">
-          No saved runs yet. Run an evaluation with{' '}
-          <code className="rounded bg-hover px-1 py-0.5 text-xs">
-            make run-evaluation
-          </code>
-          , then reload this page.
+          No saved runs yet. Start one above, and it appears here when it
+          finishes.
         </p>
       ) : (
         <>

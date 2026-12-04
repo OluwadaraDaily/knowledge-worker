@@ -95,8 +95,66 @@ const DETAILS: Record<string, Reply[]> = {
   ],
 }
 
+function plan(id: string, chunking: string, indexed: number, active = false) {
+  return {
+    id,
+    name: `${chunking}--text-embedding-3-small-1536`,
+    is_active: active,
+    chunking_name: chunking,
+    chunking_method: 'heading_aware',
+    chunk_size: 800,
+    chunk_overlap: null,
+    embedding_model: 'text-embedding-3-small',
+    embedding_dimensions: 1536,
+    indexed_documents: indexed,
+    total_documents: 42,
+  }
+}
+
+/** What the New run form loads; tests override these keys when they matter. */
+const FORM_DEFAULTS: Record<string, Reply[]> = {
+  'GET /evals/datasets': [
+    {
+      status: 200,
+      body: [
+        { name: 'my-docs', questions: 28, sha256: 'v1', error: null },
+        {
+          name: 'broken',
+          questions: null,
+          sha256: null,
+          error: 'broken.jsonl line 1: invalid JSON',
+        },
+      ],
+    },
+  ],
+  'GET /evals/plans': [
+    {
+      status: 200,
+      body: [
+        plan('plan-f500', 'fixed-500-50', 30),
+        plan('plan-ha', 'heading-aware-800', 42, true),
+      ],
+    },
+  ],
+  'GET /evals/jobs/active': [{ status: 404 }],
+}
+
+function job(overrides: object = {}) {
+  return {
+    id: 'job-1',
+    status: 'running',
+    dataset_name: 'my-docs',
+    questions: 28,
+    answered: 0,
+    run_id: null,
+    error: null,
+    ...overrides,
+  }
+}
+
 /** Routes fetches by "METHOD path"; each key holds replies used in order (last repeats). */
-function stubApi(routes: Record<string, Reply[]>) {
+function stubApi(overrides: Record<string, Reply[]>) {
+  const routes = { ...FORM_DEFAULTS, ...overrides }
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${url.replace(/^.*\/api\/v1/, '')}`
     const replies = routes[key]
@@ -183,7 +241,7 @@ describe('EvalsPage', () => {
     renderEvals()
 
     expect(await screen.findByText(/No saved runs yet/)).toHaveTextContent(
-      'make run-evaluation',
+      'Start one above',
     )
   })
 
@@ -236,5 +294,177 @@ describe('EvalsPage', () => {
     expect(await screen.findByRole('note')).toHaveTextContent(
       'different versions of my-docs',
     )
+  })
+
+  it('starts a run with the chosen setup and adds it to the comparison when saved', async () => {
+    const newRun = summary('new-run', 'heading-aware-800', 'keyword', 0.7)
+    const fetchMock = stubApi({
+      'GET /evals/runs': [
+        { status: 200, body: RUNS.slice(2, 4) },
+        { status: 200, body: [newRun, ...RUNS.slice(2, 4)] },
+      ],
+      ...DETAILS,
+      'GET /evals/runs/new-run': [
+        {
+          status: 200,
+          body: { ...detail('vector-ha', 3), ...newRun },
+        },
+      ],
+      'POST /evals/runs': [{ status: 202, body: job() }],
+      'GET /evals/jobs/job-1': [
+        { status: 200, body: job({ answered: 14 }) },
+        {
+          status: 200,
+          body: job({ status: 'completed', answered: 28, run_id: 'new-run' }),
+        },
+      ],
+    })
+    renderEvals()
+
+    // The active plan is chosen by default and fully indexed.
+    expect(await screen.findByRole('combobox', { name: /Plan/ })).toHaveValue(
+      'plan-ha',
+    )
+    expect(
+      screen.getByText('All 42 documents are indexed with this plan.'),
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('radio', { name: 'Keyword' }))
+    expect(
+      screen.getByText('Keyword search makes no OpenAI calls.'),
+    ).toBeVisible()
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Results per question' }),
+      { target: { value: '5' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Run evaluation' }))
+
+    expect(await screen.findByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '14',
+    )
+    expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled()
+    const post = fetchMock.mock.calls.find(
+      ([, init]) => init?.method === 'POST',
+    )
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      dataset: 'my-docs',
+      plan_id: 'plan-ha',
+      strategy: 'keyword',
+      top_k: 5,
+    })
+
+    expect(
+      await screen.findByText(
+        'Saved. The new run is added to the comparison below.',
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeVisible()
+    expect(
+      await screen.findByRole('columnheader', { name: /Keyword/ }),
+    ).toBeVisible()
+    expect(columnTitles()[0]).toContain('heading-aware-800Keyword')
+  })
+
+  it('warns when the chosen plan has not indexed every document', async () => {
+    stubApi({ 'GET /evals/runs': [{ status: 200, body: [] }] })
+    renderEvals()
+
+    fireEvent.change(await screen.findByRole('combobox', { name: /Plan/ }), {
+      target: { value: 'plan-f500' },
+    })
+
+    expect(
+      screen.getByText(
+        'Only 30 of 42 documents are indexed with this plan, so the rest cannot be found.',
+      ),
+    ).toBeVisible()
+    // Unusable question sets are not offered.
+    expect(
+      screen.getByRole('combobox', { name: 'Question set' }),
+    ).not.toHaveTextContent('broken')
+  })
+
+  it('shows the running evaluation instead of starting a second one', async () => {
+    stubApi({
+      'GET /evals/runs': [{ status: 200, body: [] }],
+      'POST /evals/runs': [{ status: 409 }],
+      'GET /evals/jobs/active': [
+        { status: 404 },
+        { status: 200, body: job({ id: 'job-9', answered: 3 }) },
+      ],
+      'GET /evals/jobs/job-9': [{ status: 200, body: job({ answered: 3 }) }],
+    })
+    renderEvals()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Run evaluation' }),
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'An evaluation is already running. Wait for it to finish.',
+    )
+    expect(await screen.findByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '3',
+    )
+  })
+
+  it('picks up a run that was already going when the page opened', async () => {
+    stubApi({
+      'GET /evals/runs': [{ status: 200, body: [] }],
+      'GET /evals/jobs/active': [{ status: 200, body: job({ answered: 7 }) }],
+      'GET /evals/jobs/job-1': [{ status: 200, body: job({ answered: 7 }) }],
+    })
+    renderEvals()
+
+    expect(
+      await screen.findByText('Answered 7 of 28 questions from my-docs…'),
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled()
+  })
+
+  it('says how to fix a missing OpenAI key and a run that failed', async () => {
+    stubApi({
+      'GET /evals/runs': [{ status: 200, body: [] }],
+      'POST /evals/runs': [{ status: 503 }, { status: 202, body: job() }],
+      'GET /evals/jobs/job-1': [
+        {
+          status: 200,
+          body: job({
+            status: 'failed',
+            error:
+              'The evaluation could not be completed. Check the backend log.',
+          }),
+        },
+      ],
+    })
+    renderEvals()
+
+    const run = await screen.findByRole('button', { name: 'Run evaluation' })
+    fireEvent.click(run)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Add an OpenAI API key to the backend to run vector or hybrid evaluations.',
+    )
+
+    fireEvent.click(run)
+    expect(
+      await screen.findByText(
+        'The evaluation could not be completed. Check the backend log.',
+      ),
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Run evaluation' })).toBeEnabled()
+  })
+
+  it('explains how to add a question set when there is none', async () => {
+    stubApi({
+      'GET /evals/runs': [{ status: 200, body: [] }],
+      'GET /evals/datasets': [{ status: 200, body: [] }],
+    })
+    renderEvals()
+
+    expect(
+      await screen.findByText(/Add a question set to backend\/evals/),
+    ).toBeVisible()
   })
 })
