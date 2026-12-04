@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.dependencies import embeddings as embedding_dependencies
 from app.api.dependencies.google import require_google_connection
 from app.api.routes import evaluations as evaluations_module
 from app.core.config import get_settings
@@ -242,7 +243,7 @@ def start_client(
     )
     monkeypatch.setattr(evaluations_module, "Session", StartSession)
     monkeypatch.setattr(evaluations_module, "get_engine", lambda: None)
-    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: "sk-test")
+    monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: "sk-test")
     app = create_app()
     app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
     app.dependency_overrides[get_session] = lambda: StartSession()
@@ -346,7 +347,7 @@ def test_runs_with_an_unusable_question_set_or_plan_are_refused(
 def test_vector_runs_need_an_embedding_key_but_keyword_runs_do_not(
     start_client: TestClient, monkeypatch: pytest.MonkeyPatch, evals_dir: Path
 ) -> None:
-    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: None)
+    monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: None)
     monkeypatch.setattr(
         evaluations_module,
         "execute_run",
@@ -394,7 +395,7 @@ SPEC = {
 
 @pytest.fixture
 def plan_client(no_jobs: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: "sk-test")
+    monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: "sk-test")
     monkeypatch.setattr(evaluations_module, "find_live_sync_run", lambda *_args: None)
     monkeypatch.setattr(evaluations_module, "find_plan", lambda *_args: None)
     monkeypatch.setattr(
@@ -469,9 +470,9 @@ def test_indexing_a_plan_runs_in_the_background_and_counts_failed_documents(
 def test_indexing_is_refused_without_a_key_during_a_sync_or_another_job(
     plan_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: None)
+    monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: None)
     no_key = plan_client.post("/api/v1/evals/plans", json=SPEC)
-    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: "sk-test")
+    monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: "sk-test")
     monkeypatch.setattr(evaluations_module, "find_live_sync_run", lambda *_args: object())
     syncing = plan_client.post("/api/v1/evals/plans", json=SPEC)
     monkeypatch.setattr(evaluations_module, "find_live_sync_run", lambda *_args: None)

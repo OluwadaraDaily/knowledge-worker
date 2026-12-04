@@ -14,17 +14,18 @@ def configured_openai_api_key() -> str | None:
     return None if api_key.strip() in PLACEHOLDER_API_KEYS else api_key
 
 
-def get_optional_embedding_provider() -> EmbeddingProvider | None:
-    """Resolve embeddings when configured; metadata chat does not require them."""
+def embedding_provider_for(model: str, dimensions: int) -> EmbeddingProvider | None:
+    """Embeddings with a given model, e.g. a plan's own; None when no key is configured."""
     api_key = configured_openai_api_key()
     if api_key is None:
         return None
+    return OpenAIEmbeddingProvider(api_key, model=model, dimensions=dimensions)
+
+
+def get_optional_embedding_provider() -> EmbeddingProvider | None:
+    """Resolve embeddings when configured; metadata chat does not require them."""
     settings = get_settings()
-    return OpenAIEmbeddingProvider(
-        api_key,
-        model=settings.embedding_model,
-        dimensions=settings.embedding_dimensions,
-    )
+    return embedding_provider_for(settings.embedding_model, settings.embedding_dimensions)
 
 
 def get_embedding_provider() -> EmbeddingProvider:

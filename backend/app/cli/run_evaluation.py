@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import TextIO
 from uuid import UUID
 
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.embeddings import get_embedding_provider
+from app.api.dependencies.embeddings import embedding_provider_for
+from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.user import User
 from app.db.session import get_engine
@@ -28,7 +28,9 @@ class RunError(Exception):
 def main(
     argv: list[str] | None = None,
     session_factory: Callable[[], Session] | None = None,
-    provider_factory: Callable[[], EmbeddingProvider] = get_embedding_provider,
+    provider_factory: Callable[[EmbeddingMethod], EmbeddingProvider | None] = (
+        lambda method: embedding_provider_for(method.model, method.dimensions)
+    ),
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
 ) -> int:
@@ -54,7 +56,7 @@ def main(
         with (session_factory or _default_session)() as session:
             plan = _plan(session, args.plan)
             user_id = _single_user_id(session)
-            provider = None if args.strategy == "keyword" else _provider(provider_factory)
+            provider = None if args.strategy == "keyword" else _provider(provider_factory, plan)
             run_dir, metrics = execute_run(
                 session, user_id, args.dataset, dataset, plan, args.strategy, args.top_k, provider
             )
@@ -96,11 +98,14 @@ def _single_user_id(session: Session) -> UUID:
     return user_ids[0]
 
 
-def _provider(factory: Callable[[], EmbeddingProvider]) -> EmbeddingProvider:
-    try:
-        return factory()
-    except HTTPException:
-        raise RunError("the embedding provider is not configured; set OPENAI_API_KEY") from None
+def _provider(
+    factory: Callable[[EmbeddingMethod], EmbeddingProvider | None], plan: ProcessingPlan
+) -> EmbeddingProvider:
+    # Questions must be embedded like the plan's chunks, not with the .env default.
+    provider = factory(plan.embedding_method)
+    if provider is None:
+        raise RunError("the embedding provider is not configured; set OPENAI_API_KEY")
+    return provider
 
 
 def _default_session() -> Session:

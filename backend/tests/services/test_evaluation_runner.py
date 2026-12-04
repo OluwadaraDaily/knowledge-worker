@@ -4,11 +4,10 @@ from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -116,7 +115,7 @@ def _run(
     args: list[str],
     *,
     plan: object = PLAN,
-    provider: Callable[[], EmbeddingProvider] | None = None,
+    provider: Callable[[Any], EmbeddingProvider | None] | None = None,
     chunks: Sequence[RetrievedChunk] | Exception = (),
 ) -> tuple[int, str, str]:
     def find_plan(_session: Session, name: str | None) -> object:
@@ -139,7 +138,7 @@ def _run(
     exit_code = run_evaluation.main(
         args,
         lambda: cast(Session, nullcontext()),
-        provider or (lambda: cast(EmbeddingProvider, object())),
+        provider or (lambda _method: cast(EmbeddingProvider, object())),
         stdout,
         stderr,
     )
@@ -198,8 +197,8 @@ def test_command_reports_failed_questions(tmp_path: Path, monkeypatch: pytest.Mo
 def test_keyword_runs_do_not_need_an_embedding_provider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def no_provider() -> EmbeddingProvider:
-        raise HTTPException(status_code=503)
+    def no_provider(_method: object) -> None:
+        return None
 
     path = _dataset(tmp_path, _question())
 
@@ -212,6 +211,30 @@ def test_keyword_runs_do_not_need_an_embedding_provider(
     )
     assert exit_code == 1
     assert "set OPENAI_API_KEY" in stderr
+
+
+def test_questions_are_embedded_with_the_plans_model_not_the_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    large = SimpleNamespace(
+        **{
+            **vars(PLAN),
+            "embedding_method": SimpleNamespace(model="text-embedding-3-large", dimensions=3072),
+        }
+    )
+    asked: list[object] = []
+
+    def provider(method: object) -> EmbeddingProvider:
+        asked.append(method)
+        return cast(EmbeddingProvider, object())
+
+    path = _dataset(tmp_path, _question())
+    exit_code, _, _ = _run(
+        tmp_path, monkeypatch, [str(path), "--strategy", "vector"], plan=large, provider=provider
+    )
+
+    assert exit_code == 0
+    assert asked == [large.embedding_method]
 
 
 @pytest.mark.parametrize(

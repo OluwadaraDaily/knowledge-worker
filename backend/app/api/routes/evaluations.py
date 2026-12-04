@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.embeddings import configured_openai_api_key
+from app.api.dependencies.embeddings import embedding_provider_for
 from app.api.dependencies.google import require_google_connection
 from app.core.config import get_settings
 from app.db.models.document import Document
@@ -17,7 +17,6 @@ from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_engine, get_session
-from app.integrations.openai.embeddings import OpenAIEmbeddingProvider
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.plan_indexing import (
     EMBEDDING_MODELS,
@@ -334,14 +333,11 @@ def start_run(
         raise HTTPException(status_code=404, detail="Processing plan was not found")
     provider: EmbeddingProvider | None = None
     if request.strategy != "keyword":
-        api_key = configured_openai_api_key()
-        if api_key is None:
-            raise HTTPException(status_code=503, detail="Embedding provider is not configured")
         # Questions must be embedded like the plan's chunks, not with the .env default.
         method = plan.embedding_method
-        provider = OpenAIEmbeddingProvider(
-            api_key, model=method.model, dimensions=method.dimensions
-        )
+        provider = embedding_provider_for(method.model, method.dimensions)
+        if provider is None:
+            raise HTTPException(status_code=503, detail="Embedding provider is not configured")
     try:
         job = start_job("evaluation", dataset.name, len(dataset.questions))
     except JobAlreadyRunningError as error:
@@ -482,14 +478,14 @@ def index_new_plan(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
 ) -> JobResponse:
-    api_key = configured_openai_api_key()
-    if api_key is None:
+    spec = request.spec()
+    provider = embedding_provider_for(spec.model, spec.dimensions)
+    if provider is None:
         raise HTTPException(status_code=503, detail="Embedding provider is not configured")
     if find_live_sync_run(session, connection.user_id) is not None:
         raise HTTPException(
             status_code=409, detail="Wait for the running sync to finish, then index the plan"
         )
-    spec = request.spec()
     pending = len(documents_needing_index(session, connection.user_id, find_plan(session, spec)))
     try:
         job = start_job("indexing", spec.plan_name, pending)
@@ -501,7 +497,6 @@ def index_new_plan(
         # A same-named method with other settings: refuse rather than mix the two.
         fail_job(job.id, str(error))
         raise HTTPException(status_code=409, detail=str(error)) from error
-    provider = OpenAIEmbeddingProvider(api_key, model=spec.model, dimensions=spec.dimensions)
     # shortcut: in-process background task; see the note in evaluation/jobs.py.
     background_tasks.add_task(_index_in_background, job.id, connection.user_id, plan.id, provider)
     return _job_response(job)
