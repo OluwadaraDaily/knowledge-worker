@@ -24,6 +24,11 @@ class OAuthAuthorization:
     state: str
 
 
+def google_redirect_uri(settings: Settings) -> str:
+    """The callback URL; Google rejects the code exchange unless it matches the login URL's."""
+    return f"{str(settings.backend_url).rstrip('/')}/api/v1/auth/google/callback"
+
+
 class OAuthExchangeError(Exception):
     """Raised when Google rejects an OAuth request or response."""
 
@@ -37,7 +42,7 @@ class GoogleOAuthClient:
             {
                 "code": code,
                 "grant_type": "authorization_code",
-                "redirect_uri": self._redirect_uri(),
+                "redirect_uri": google_redirect_uri(self.settings),
             },
             "Google authorization-code exchange failed",
         )
@@ -94,9 +99,6 @@ class GoogleOAuthClient:
             raise OAuthExchangeError("Google returned an invalid token response")
         return token_data
 
-    def _redirect_uri(self) -> str:
-        return f"{str(self.settings.backend_url).rstrip('/')}/api/v1/auth/google/callback"
-
 
 def create_oauth_authorization_url(
     session: Session,
@@ -116,10 +118,9 @@ def create_oauth_authorization_url(
     )
     session.commit()
 
-    redirect_uri = f"{str(settings.backend_url).rstrip('/')}/api/v1/auth/google/callback"
     query_parameters = {
         "client_id": settings.oauth_client_id,
-        "redirect_uri": redirect_uri,
+        "redirect_uri": google_redirect_uri(settings),
         "response_type": "code",
         "scope": " ".join(settings.oauth_scopes),
         "state": raw_state,

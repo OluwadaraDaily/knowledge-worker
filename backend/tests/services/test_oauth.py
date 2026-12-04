@@ -12,7 +12,11 @@ from app.core.config import Settings
 from app.db.models.oauth_state import OAuthState
 from app.db.session import get_session
 from app.main import create_app
-from app.services.auth.oauth import consume_oauth_state, create_oauth_authorization_url
+from app.services.auth.oauth import (
+    GoogleOAuthClient,
+    consume_oauth_state,
+    create_oauth_authorization_url,
+)
 
 
 class FakeSession:
@@ -70,6 +74,33 @@ def test_create_oauth_authorization_url_stores_hashed_expiring_state() -> None:
     assert len(session.records) == 1
     assert session.records[0].state_hash != raw_state
     assert session.records[0].expires_at > datetime.now(UTC)
+
+
+def test_code_exchange_sends_the_same_redirect_uri_as_the_login_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Google rejects the exchange when these differ, so every login would fail.
+    settings = Settings(
+        backend_url=AnyHttpUrl("https://pkw.example.com/"),
+        oauth_client_id="client-id",
+    )
+    login_url = create_oauth_authorization_url(cast(Session, FakeSession()), settings).url
+    sent: list[dict[str, str]] = []
+
+    def capture(
+        _client: GoogleOAuthClient, data: dict[str, str], _message: str
+    ) -> dict[str, object]:
+        sent.append(data)
+        return {"access_token": "token"}
+
+    monkeypatch.setattr(GoogleOAuthClient, "_post_token", capture)
+
+    GoogleOAuthClient(settings).exchange_code("auth-code")
+
+    assert [data["redirect_uri"] for data in sent] == parse_qs(urlparse(login_url).query)[
+        "redirect_uri"
+    ]
+    assert sent[0]["redirect_uri"] == "https://pkw.example.com/api/v1/auth/google/callback"
 
 
 def test_create_oauth_authorization_url_requires_client_id() -> None:
