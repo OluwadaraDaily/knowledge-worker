@@ -34,6 +34,7 @@ from app.services.google_drive.google_connections import (
 from app.services.synchronization.full_sync import (
     SyncAlreadyRunningError,
     create_sync_run,
+    find_live_sync_run,
     run_sync,
 )
 
@@ -282,6 +283,12 @@ def put_selected_google_drive_folders(
     folder_pairs = [(folder.id, folder.name) for folder in selection.folders]
     if len(folder_pairs) != len({folder_id for folder_id, _name in folder_pairs}):
         raise HTTPException(status_code=422, detail="Selected folders must be unique")
+    if find_live_sync_run(session, connection.user_id) is not None:
+        # A running sync would save a new bookmark on finish and undo the full-sync reset
+        # this change needs, so new folders would never be indexed.
+        raise HTTPException(
+            status_code=409, detail="Wait for the running sync to finish, then change folders"
+        )
     try:
         available_folders = list_all_google_drive_folders(
             session,

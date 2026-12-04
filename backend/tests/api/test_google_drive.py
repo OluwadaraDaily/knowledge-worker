@@ -55,6 +55,11 @@ class SelectedFolderSession(ConnectionSession):
         self.commits += 1
 
 
+@pytest.fixture(autouse=True)
+def no_live_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(google_drive_module, "find_live_sync_run", lambda *_args: None)
+
+
 def test_list_google_drive_folders_returns_a_page_and_forwards_pagination(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -214,6 +219,43 @@ def test_selected_folders_can_be_loaded_and_replaced(
     assert replaced.status_code == 200
     assert replaced.json() == [{"id": "new", "name": "New"}]
     assert session.commits == 1
+
+
+def test_selected_folders_cannot_change_while_a_sync_is_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app()
+    connection = GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+    old = IndexedFolder(user_id=connection.user_id, google_folder_id="old", name="Old")
+    session = SelectedFolderSession(connection, [old])
+    app.dependency_overrides[get_session] = lambda: session
+    monkeypatch.setattr(google_drive_module, "find_live_sync_run", lambda *_args: object())
+
+    def must_not_call_google(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a running sync must be detected before calling Google")
+
+    monkeypatch.setattr(google_drive_module, "list_all_google_drive_folders", must_not_call_google)
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set("google_connection_id", str(connection.id))
+            response = test_client.put(
+                "/api/v1/drive/folders/selected",
+                json={"folders": [{"id": "new", "name": "New"}]},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Wait for the running sync to finish, then change folders"}
+    assert session.folders == [old]
+    assert session.commits == 0
 
 
 def test_selected_folders_reject_unowned_folder_ids() -> None:

@@ -99,6 +99,17 @@ def fail_interrupted_sync_runs(session: Session) -> int:
     return cast(CursorResult[Any], result).rowcount
 
 
+def find_live_sync_run(session: Session, user_id: UUID) -> SyncRun | None:
+    """The user's pending or running sync that has made progress recently, if any."""
+    return session.scalar(
+        select(SyncRun).where(
+            SyncRun.user_id == user_id,
+            SyncRun.status.in_((PENDING, RUNNING)),
+            SyncRun.updated_at > datetime.now(UTC) - STALE_RUN_AFTER,
+        )
+    )
+
+
 def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
     """Create a pending run, refusing while another live run exists for the user."""
     # Lock the user's row so only one request can check for and create an active

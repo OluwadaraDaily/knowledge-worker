@@ -35,7 +35,12 @@ async function saveSelectedFolders(folders: SelectedFolder[]) {
     body: JSON.stringify({ folders }),
   })
   if (!response.ok) {
-    throw new ApiError(response.status, 'Could not save your folders.')
+    throw new ApiError(
+      response.status,
+      response.status === 409
+        ? 'A sync is running. Change folders once it finishes.'
+        : 'Could not save your folders. Your selection is kept; try again.',
+    )
   }
   return (await response.json()) as SelectedFolder[]
 }
@@ -261,7 +266,7 @@ export function FolderPicker({
       {(save.isError || saved.isError) && (
         <p role="alert" className="m-0 text-sm text-muted">
           {save.isError
-            ? 'Could not save your folders. Your selection is kept; try again.'
+            ? save.error.message
             : 'Could not load your saved folders.'}
         </p>
       )}

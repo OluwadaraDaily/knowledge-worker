@@ -1,21 +1,14 @@
 import logging
-from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
-from app.db.models.sync_run import SyncRun
 from app.db.models.user import User
 from app.services.auth.credentials import CredentialEncryptionError, decrypt_credential
 from app.services.auth.oauth import GoogleOAuthClient, OAuthExchangeError
-from app.services.synchronization.full_sync import (
-    PENDING,
-    RUNNING,
-    STALE_RUN_AFTER,
-    SyncAlreadyRunningError,
-)
+from app.services.synchronization.full_sync import SyncAlreadyRunningError, find_live_sync_run
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +23,7 @@ def delete_all_user_data(
 
     Returns whether Google confirmed the revocation; local deletion happens either way.
     """
-    active_run = session.scalar(
-        select(SyncRun).where(
-            SyncRun.user_id == connection.user_id,
-            SyncRun.status.in_((PENDING, RUNNING)),
-            SyncRun.updated_at > datetime.now(UTC) - STALE_RUN_AFTER,
-        )
-    )
-    if active_run is not None:
+    if find_live_sync_run(session, connection.user_id) is not None:
         # A running sync would write documents back after the wipe.
         raise SyncAlreadyRunningError("Wait for the running sync to finish, then try again")
 

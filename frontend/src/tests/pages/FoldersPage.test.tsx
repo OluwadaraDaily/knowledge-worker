@@ -153,6 +153,19 @@ describe('FoldersPage', () => {
     expect(checkbox('Projects')).toBeChecked()
   })
 
+  it('asks to wait when a sync is already running', async () => {
+    stubApi({ save: { status: 409 } })
+    renderFolders()
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save and sync' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A sync is running. Change folders once it finishes.',
+    )
+    expect(checkbox('Projects')).toBeChecked()
+  })
+
   it('removes a folder from the selection chips', async () => {
     stubApi({})
     renderFolders()
