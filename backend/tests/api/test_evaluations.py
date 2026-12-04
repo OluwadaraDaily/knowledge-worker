@@ -14,6 +14,7 @@ from app.api.routes import evaluations as evaluations_module
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.main import create_app
+from app.services.document_processing.processing_plans import ProcessingPlanError
 from app.services.evaluation import jobs as jobs_module
 
 QUESTION = {
@@ -275,24 +276,29 @@ def test_starting_a_run_saves_it_in_the_background_and_reports_progress(
 
     assert started.status_code == 202
     job = started.json()
-    assert (job["status"], job["questions"], job["dataset_name"]) == ("running", 2, "my-docs")
+    assert (job["kind"], job["status"], job["total"], job["label"]) == (
+        "evaluation",
+        "running",
+        2,
+        "my-docs",
+    )
     assert calls == [
         {"path": evals_dir / "my-docs.jsonl", "strategy": "vector", "top_k": 5, "questions": 2}
     ]
     finished = start_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
     assert finished["status"] == "completed"
-    assert finished["answered"] == 2
-    assert finished["run_id"] == "20261204T150000Z-my-docs-heading-aware-800-vector"
+    assert finished["done"] == 2
+    assert finished["result_id"] == "20261204T150000Z-my-docs-heading-aware-800-vector"
     assert start_client.get("/api/v1/evals/jobs/active").status_code == 404
 
 
 def test_only_one_evaluation_runs_at_a_time(start_client: TestClient) -> None:
-    running = jobs_module.start_job("my-docs", 28)
+    running = jobs_module.start_job("indexing", "fixed-750-75--text-embedding-3-large-1024", 42)
 
     response = _start(start_client)
 
     assert response.status_code == 409
-    assert response.json() == {"detail": "An evaluation is already running"}
+    assert response.json() == {"detail": "Plan indexing is already running"}
     active = start_client.get("/api/v1/evals/jobs/active").json()
     assert active["id"] == running.id
 
@@ -359,3 +365,124 @@ def test_a_run_that_cannot_finish_is_reported_without_its_error_text(
 
 def test_unknown_jobs_are_not_found(start_client: TestClient) -> None:
     assert start_client.get("/api/v1/evals/jobs/nope").status_code == 404
+
+
+SPEC = {
+    "method": "fixed_tokens",
+    "chunk_size": 750,
+    "chunk_overlap": 75,
+    "model": "text-embedding-3-large",
+    "dimensions": 1024,
+}
+
+
+@pytest.fixture
+def plan_client(no_jobs: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: "sk-test")
+    monkeypatch.setattr(evaluations_module, "find_live_sync_run", lambda *_args: None)
+    monkeypatch.setattr(evaluations_module, "find_plan", lambda *_args: None)
+    monkeypatch.setattr(
+        evaluations_module, "documents_needing_index", lambda *_args: [object(), object()]
+    )
+    monkeypatch.setattr(
+        evaluations_module, "ensure_plan", lambda *_args: SimpleNamespace(id=PLAN_ID)
+    )
+    monkeypatch.setattr(evaluations_module, "Session", StartSession)
+    monkeypatch.setattr(evaluations_module, "get_engine", lambda: None)
+    app = create_app()
+    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
+    app.dependency_overrides[get_session] = lambda: StartSession()
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"chunk_overlap": 400}, "Overlap can be at most half the chunk size"),
+        ({"dimensions": 1536}, "text-embedding-3-large supports 256, 1024, 3072 dimensions"),
+        ({"chunk_size": 50}, "greater than or equal to 100"),
+        ({"model": "some-other-model"}, "Input should be"),
+    ],
+)
+def test_plan_requests_outside_the_supported_setups_are_refused(
+    plan_client: TestClient, overrides: dict[str, object], message: str
+) -> None:
+    response = plan_client.post("/api/v1/evals/plans/estimate", json={**SPEC, **overrides})
+
+    assert response.status_code == 422
+    assert message in json.dumps(response.json())
+
+
+def test_indexing_a_plan_runs_in_the_background_and_counts_failed_documents(
+    plan_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[object] = []
+
+    def fake_index(
+        _session: object,
+        _user_id: object,
+        plan: object,
+        provider: Any,
+        *,
+        on_document: Callable[[bool], None],
+    ) -> int:
+        seen.append((plan, provider.model, provider.dimensions))
+        on_document(False)
+        on_document(True)
+        return 1
+
+    monkeypatch.setattr(evaluations_module, "index_plan", fake_index)
+
+    started = plan_client.post("/api/v1/evals/plans", json=SPEC)
+
+    assert started.status_code == 202
+    job = started.json()
+    assert (job["kind"], job["label"], job["total"]) == (
+        "indexing",
+        "fixed-750-75--text-embedding-3-large-1024",
+        2,
+    )
+    assert seen == [(SimpleNamespace(id=PLAN_ID), "text-embedding-3-large", 1024)]
+    finished = plan_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
+    assert (finished["status"], finished["done"], finished["failed"]) == ("completed", 2, 1)
+    assert finished["result_id"] == str(PLAN_ID)
+
+
+def test_indexing_is_refused_without_a_key_during_a_sync_or_another_job(
+    plan_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: None)
+    no_key = plan_client.post("/api/v1/evals/plans", json=SPEC)
+    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: "sk-test")
+    monkeypatch.setattr(evaluations_module, "find_live_sync_run", lambda *_args: object())
+    syncing = plan_client.post("/api/v1/evals/plans", json=SPEC)
+    monkeypatch.setattr(evaluations_module, "find_live_sync_run", lambda *_args: None)
+    jobs_module.start_job("evaluation", "my-docs", 28)
+    busy = plan_client.post("/api/v1/evals/plans", json=SPEC)
+
+    assert (no_key.status_code, no_key.json()["detail"]) == (
+        503,
+        "Embedding provider is not configured",
+    )
+    assert (syncing.status_code, syncing.json()["detail"]) == (
+        409,
+        "Wait for the running sync to finish, then index the plan",
+    )
+    assert (busy.status_code, busy.json()["detail"]) == (409, "An evaluation is already running")
+
+
+def test_a_name_clash_with_different_settings_is_refused_and_frees_the_job_slot(
+    plan_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def clash(*_args: object) -> None:
+        raise ProcessingPlanError("Chunking method 'fixed-750-75' has different settings")
+
+    monkeypatch.setattr(evaluations_module, "ensure_plan", clash)
+
+    response = plan_client.post("/api/v1/evals/plans", json=SPEC)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Chunking method 'fixed-750-75' has different settings"
+    assert jobs_module.active_job() is None

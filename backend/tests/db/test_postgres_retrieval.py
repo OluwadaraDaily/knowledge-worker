@@ -30,9 +30,16 @@ from app.db.session import get_test_engine
 from app.integrations.google.interfaces import GoogleDriveFile
 from app.services.document_processing.chunking import HeadingAwareChunker, chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
+from app.services.document_processing.plan_indexing import (
+    documents_needing_index,
+    estimate_indexing,
+    index_plan,
+)
 from app.services.document_processing.processing_plans import (
+    PlanSpec,
     ensure_default_processing_plan,
     ensure_fixed_baseline_plan,
+    ensure_plan,
 )
 from app.services.evaluation.datasets import load_evaluation_dataset
 from app.services.evaluation.execution import execute_run
@@ -381,3 +388,76 @@ def test_an_evaluation_run_searches_the_database_and_saves_its_record(
     assert record["results"][0]["retrieved"][0] == ["integration-doc", 1]
     assert (run_dir / "dataset.jsonl").read_bytes() == dataset_file.read_bytes()
     assert run_dir.parent == tmp_path / "runs"
+
+
+class FailingTopicProvider(TopicProvider):
+    def embed(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
+        raise RuntimeError("embedding service down")
+
+
+def test_estimate_counts_only_documents_the_plan_has_not_indexed(session: Session) -> None:
+    user, plan_a = _indexed_document(session)
+    document = session.scalars(select(Document).where(Document.user_id == user.id)).one()
+    document.content_hash = "integration-hash"
+    session.add(
+        DocumentContent(
+            document_id=document.id,
+            content=CONTENT,
+            content_hash="integration-hash",
+            extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+    session.flush()
+
+    new_plan = estimate_indexing(
+        session, user.id, PlanSpec("fixed_tokens", 100, 10, "text-embedding-3-small", 512)
+    )
+
+    words = len(CONTENT.split())
+    assert (new_plan.plan_exists, new_plan.documents_total, new_plan.documents_to_index) == (
+        False,
+        1,
+        1,
+    )
+    assert (new_plan.chunks, new_plan.tokens) == (1, round(words * 4 / 3))
+    assert new_plan.cost_usd == pytest.approx(new_plan.tokens / 1_000_000 * 0.02)
+    # The plan that already indexed this content version has nothing left to do.
+    assert documents_needing_index(session, user.id, plan_a) == []
+
+
+def test_indexing_a_plan_embeds_missing_documents_once_and_keeps_failures_pending(
+    session: Session,
+) -> None:
+    user, _plan_a = _indexed_document(session)
+    document = session.scalars(select(Document).where(Document.user_id == user.id)).one()
+    document.content_hash = "integration-hash"
+    session.add(
+        DocumentContent(
+            document_id=document.id,
+            content=CONTENT,
+            content_hash="integration-hash",
+            extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+    session.flush()
+    spec = PlanSpec("fixed_tokens", 100, 10, TopicProvider.model, TopicProvider.dimensions)
+    plan = ensure_plan(session, spec)
+
+    failures: list[bool] = []
+    assert (
+        index_plan(session, user.id, plan, FailingTopicProvider(), on_document=failures.append) == 1
+    )
+    assert failures == [True]
+    assert len(documents_needing_index(session, user.id, plan)) == 1
+
+    provider = CountingProvider()
+    assert index_plan(session, user.id, plan, provider) == 0
+    assert provider.calls == 1
+    assert documents_needing_index(session, user.id, plan) == []
+    # Nothing left: a second run makes no embedding calls.
+    assert index_plan(session, user.id, plan, provider) == 0
+    assert provider.calls == 1
+    assert (plan.name, plan.is_active) == (
+        "fixed-100-10--integration-test-model-3",
+        False,
+    )

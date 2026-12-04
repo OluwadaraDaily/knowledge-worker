@@ -5,11 +5,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.embeddings import get_optional_embedding_provider
+from app.api.dependencies.embeddings import (
+    configured_openai_api_key,
+    get_optional_embedding_provider,
+)
 from app.api.dependencies.google import require_google_connection
 from app.core.config import get_settings
 from app.db.models.document import Document
@@ -17,7 +20,20 @@ from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_engine, get_session
+from app.integrations.openai.embeddings import OpenAIEmbeddingProvider
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.document_processing.plan_indexing import (
+    EMBEDDING_MODELS,
+    documents_needing_index,
+    estimate_indexing,
+    index_plan,
+)
+from app.services.document_processing.processing_plans import (
+    PlanSpec,
+    ProcessingPlanError,
+    ensure_plan,
+    find_plan,
+)
 from app.services.evaluation.datasets import (
     EvaluationDataset,
     EvaluationDatasetError,
@@ -25,13 +41,13 @@ from app.services.evaluation.datasets import (
 )
 from app.services.evaluation.execution import MAX_TOP_K, Strategy, execute_run
 from app.services.evaluation.jobs import (
-    EvaluationAlreadyRunningError,
-    EvaluationJob,
+    Job,
+    JobAlreadyRunningError,
     active_job,
     fail_job,
     finish_job,
     get_job,
-    record_answer,
+    record_progress,
     start_job,
 )
 from app.services.evaluation.run_store import (
@@ -44,6 +60,7 @@ from app.services.evaluation.run_store import (
     load_run,
     load_run_questions,
 )
+from app.services.synchronization.full_sync import find_live_sync_run
 
 logger = logging.getLogger(__name__)
 
@@ -243,18 +260,20 @@ class StartRunRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=MAX_TOP_K)
 
 
-class EvaluationJobResponse(BaseModel):
+class JobResponse(BaseModel):
     id: str
+    kind: Literal["evaluation", "indexing"]
     status: Literal["running", "completed", "failed"]
-    dataset_name: str
-    questions: int
-    answered: int
-    run_id: str | None
+    label: str
+    total: int
+    done: int
+    failed: int
+    result_id: str | None
     error: str | None
 
 
-def _job_response(job: EvaluationJob) -> EvaluationJobResponse:
-    return EvaluationJobResponse.model_validate(job, from_attributes=True)
+def _job_response(job: Job) -> JobResponse:
+    return JobResponse.model_validate(job, from_attributes=True)
 
 
 def _run_in_background(
@@ -283,7 +302,7 @@ def _run_in_background(
                 strategy,
                 top_k,
                 provider,
-                on_question=lambda: record_answer(job_id),
+                on_question=lambda: record_progress(job_id),
             )
     except Exception:
         # Failed questions are recorded inside the run; reaching here means nothing was saved.
@@ -296,7 +315,7 @@ def _run_in_background(
 
 @evaluations_router.post(
     "/runs",
-    response_model=EvaluationJobResponse,
+    response_model=JobResponse,
     status_code=202,
     summary="Start an evaluation run in the background",
 )
@@ -306,7 +325,7 @@ def start_run(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
     provider: Annotated[EmbeddingProvider | None, Depends(get_optional_embedding_provider)],
-) -> EvaluationJobResponse:
+) -> JobResponse:
     path = dataset_path(get_settings().evals_dir, request.dataset)
     if path is None:
         raise HTTPException(status_code=404, detail="Question set was not found")
@@ -319,8 +338,8 @@ def start_run(
     if request.strategy != "keyword" and provider is None:
         raise HTTPException(status_code=503, detail="Embedding provider is not configured")
     try:
-        job = start_job(dataset.name, len(dataset.questions))
-    except EvaluationAlreadyRunningError as error:
+        job = start_job("evaluation", dataset.name, len(dataset.questions))
+    except JobAlreadyRunningError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     # shortcut: in-process background task; see the note in evaluation/jobs.py.
     background_tasks.add_task(
@@ -339,28 +358,145 @@ def start_run(
 
 @evaluations_router.get(
     "/jobs/active",
-    response_model=EvaluationJobResponse,
-    summary="Return the evaluation that is running now",
+    response_model=JobResponse,
+    summary="Return the evaluation or indexing job running now",
 )
 def get_active_job(
     _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-) -> EvaluationJobResponse:
+) -> JobResponse:
     job = active_job()
     if job is None:
-        raise HTTPException(status_code=404, detail="No evaluation is running")
+        raise HTTPException(status_code=404, detail="Nothing is running")
     return _job_response(job)
 
 
 @evaluations_router.get(
     "/jobs/{job_id}",
-    response_model=EvaluationJobResponse,
-    summary="Return the progress of an evaluation started from the API",
+    response_model=JobResponse,
+    summary="Return the progress of a job started from the API",
 )
-def get_evaluation_job(
+def get_job_progress(
     job_id: str,
     _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-) -> EvaluationJobResponse:
+) -> JobResponse:
     job = get_job(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Evaluation job was not found")
+        raise HTTPException(status_code=404, detail="Job was not found")
+    return _job_response(job)
+
+
+class PlanSpecRequest(BaseModel):
+    method: Literal["heading_aware", "fixed_tokens"]
+    chunk_size: int = Field(ge=100, le=2000)
+    chunk_overlap: int = Field(default=0, ge=0)  # fixed-token chunking only
+    model: Literal["text-embedding-3-small", "text-embedding-3-large"]
+    dimensions: int
+
+    @model_validator(mode="after")
+    def _supported(self) -> "PlanSpecRequest":
+        if self.method == "fixed_tokens" and self.chunk_overlap * 2 > self.chunk_size:
+            raise ValueError("Overlap can be at most half the chunk size")
+        supported = EMBEDDING_MODELS[self.model][1]
+        if self.dimensions not in supported:
+            choices = ", ".join(str(dimensions) for dimensions in supported)
+            raise ValueError(f"{self.model} supports {choices} dimensions")
+        return self
+
+    def spec(self) -> PlanSpec:
+        overlap = self.chunk_overlap if self.method == "fixed_tokens" else None
+        return PlanSpec(self.method, self.chunk_size, overlap, self.model, self.dimensions)
+
+
+class IndexingEstimateResponse(BaseModel):
+    plan_name: str
+    plan_exists: bool
+    documents_total: int
+    documents_to_index: int
+    chunks: int
+    tokens: int
+    cost_usd: float
+
+
+@evaluations_router.post(
+    "/plans/estimate",
+    response_model=IndexingEstimateResponse,
+    summary="Estimate what indexing a plan would embed and cost, without calling OpenAI",
+)
+def estimate_plan(
+    request: PlanSpecRequest,
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> IndexingEstimateResponse:
+    spec = request.spec()
+    estimate = estimate_indexing(session, connection.user_id, spec)
+    return IndexingEstimateResponse(
+        plan_name=spec.plan_name,
+        plan_exists=estimate.plan_exists,
+        documents_total=estimate.documents_total,
+        documents_to_index=estimate.documents_to_index,
+        chunks=estimate.chunks,
+        tokens=estimate.tokens,
+        cost_usd=estimate.cost_usd,
+    )
+
+
+def _index_in_background(
+    job_id: str, user_id: UUID, plan_id: UUID, provider: EmbeddingProvider
+) -> None:
+    """Index with its own session (the request's is closed) and record the outcome."""
+    try:
+        with Session(get_engine()) as session:
+            plan = session.get(ProcessingPlan, plan_id)
+            if plan is None:
+                fail_job(job_id, "The processing plan no longer exists.")
+                return
+            index_plan(
+                session,
+                user_id,
+                plan,
+                provider,
+                on_document=lambda failed: record_progress(job_id, failed=failed),
+            )
+    except Exception:
+        # Per-document failures are counted inside; reaching here means the run stopped.
+        logger.exception("Indexing job %s failed", job_id)
+        fail_job(job_id, "Indexing stopped before it finished. Check the backend log.")
+        return
+    finish_job(job_id, str(plan_id))
+
+
+@evaluations_router.post(
+    "/plans",
+    response_model=JobResponse,
+    status_code=202,
+    summary="Create or reuse a processing plan and index its missing documents",
+)
+def index_new_plan(
+    request: PlanSpecRequest,
+    background_tasks: BackgroundTasks,
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> JobResponse:
+    api_key = configured_openai_api_key()
+    if api_key is None:
+        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+    if find_live_sync_run(session, connection.user_id) is not None:
+        raise HTTPException(
+            status_code=409, detail="Wait for the running sync to finish, then index the plan"
+        )
+    spec = request.spec()
+    pending = len(documents_needing_index(session, connection.user_id, find_plan(session, spec)))
+    try:
+        job = start_job("indexing", spec.plan_name, pending)
+    except JobAlreadyRunningError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    try:
+        plan = ensure_plan(session, spec)
+    except ProcessingPlanError as error:
+        # A same-named method with other settings: refuse rather than mix the two.
+        fail_job(job.id, str(error))
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    provider = OpenAIEmbeddingProvider(api_key, model=spec.model, dimensions=spec.dimensions)
+    # shortcut: in-process background task; see the note in evaluation/jobs.py.
+    background_tasks.add_task(_index_in_background, job.id, connection.user_id, plan.id, provider)
     return _job_response(job)
