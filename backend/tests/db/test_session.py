@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import pytest
 from sqlalchemy.engine import Engine
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.db.session import get_database_url, get_engine, get_test_database_url, get_test_engine
 
 
@@ -54,3 +56,18 @@ def test_test_engine_uses_test_database_url(monkeypatch: pytest.MonkeyPatch) -> 
     engine.dispose()
     get_test_engine.cache_clear()
     get_settings.cache_clear()
+
+
+def test_settings_read_the_repo_root_env_file_from_any_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Running from backend/ (uv run, an IDE) used to miss the root .env and skip DB tests.
+    (tmp_path / ".env").write_text("TEST_DATABASE_URL=from-the-working-directory\n")
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    env_file = Path(str(Settings.model_config["env_file"]))
+
+    assert env_file.is_absolute()
+    assert (env_file.parent / ".env.example").is_file()  # the repository root
+    assert Settings().test_database_url != "from-the-working-directory"

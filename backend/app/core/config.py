@@ -12,7 +12,8 @@ class Settings(BaseSettings):
     """Typed application settings loaded from the environment and local .env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # The repo-root .env, wherever the command runs from (repo root, backend/, an IDE).
+        env_file=BACKEND_DIR.parent / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
