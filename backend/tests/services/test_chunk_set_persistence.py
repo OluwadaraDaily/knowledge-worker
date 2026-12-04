@@ -64,7 +64,8 @@ def test_persist_document_chunk_set_stores_order_heading_and_metadata() -> None:
         (DocumentChunk(0, "one two", 2, "Intro"),),
     )
 
-    assert document_chunk_set.status == "ready"
+    # Not searchable or skippable until its embeddings exist.
+    assert document_chunk_set.status == "pending"
     assert chunks[0].heading == "Intro"
     assert chunks[0].chunk_metadata == {"heading": "Intro"}
     assert session.commits == 1

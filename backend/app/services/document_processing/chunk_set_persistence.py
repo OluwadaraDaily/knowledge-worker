@@ -57,7 +57,8 @@ def persist_document_chunk_set(
             )
             session.add(persisted_chunk)
             persisted_chunks.append(persisted_chunk)
-        chunk_set.status = "ready"
+        # Stays "pending": only create_document_chunk_set marks it ready, after embedding.
+        # A ready set without vectors would be skipped by every later sync.
         session.commit()
     except SQLAlchemyError:
         session.rollback()
