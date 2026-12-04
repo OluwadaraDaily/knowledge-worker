@@ -11,7 +11,6 @@ from app.services.generation.contracts import (
     AnswerCitation,
     AnswerSource,
     GroundedAnswer,
-    GroundedAnswerGenerator,
     GroundedContext,
     LLMMessage,
     LLMProvider,
@@ -143,7 +142,7 @@ def _decode_response(
     )
 
 
-class GroundedAnswerService(GroundedAnswerGenerator):
+class GroundedAnswerService:
     """Generate answers while requiring citations that point to supplied evidence."""
 
     def __init__(self, provider: LLMProvider) -> None:

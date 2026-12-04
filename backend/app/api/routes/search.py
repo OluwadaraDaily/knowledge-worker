@@ -113,11 +113,7 @@ def vector_search(
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    except SQLAlchemyError as error:
-        raise HTTPException(
-            status_code=503, detail="Vector search is temporarily unavailable"
-        ) from error
-    except Exception as error:
+    except Exception as error:  # database and embedding-provider failures alike
         raise HTTPException(
             status_code=503, detail="Vector search is temporarily unavailable"
         ) from error
@@ -187,11 +183,7 @@ def hybrid_search(
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    except SQLAlchemyError as error:
-        raise HTTPException(
-            status_code=503, detail="Hybrid search is temporarily unavailable"
-        ) from error
-    except Exception as error:
+    except Exception as error:  # database and embedding-provider failures alike
         raise HTTPException(
             status_code=503, detail="Hybrid search is temporarily unavailable"
         ) from error

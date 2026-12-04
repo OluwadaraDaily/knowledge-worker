@@ -15,7 +15,7 @@ export type ChatCitation = {
 export type ChatResponse = {
   status: 'answered' | 'insufficient_evidence'
   answer: string
-  strategy: 'metadata' | 'vector' | 'hybrid'
+  strategy: 'metadata' | 'hybrid'
   citations: ChatCitation[]
   sources: ChatSource[]
 }

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,7 +16,6 @@ from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.sync_run import SyncRun
 from app.db.session import get_engine, get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.google_drive.document_discovery import discover_selected_google_docs
 from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
     list_google_folder_hierarchy,
@@ -29,7 +28,6 @@ from app.services.google_drive.folder_selection import (
 )
 from app.services.google_drive.google_connections import (
     list_all_google_drive_folders,
-    list_google_drive_folders,
 )
 from app.services.synchronization.full_sync import (
     SyncAlreadyRunningError,
@@ -39,17 +37,6 @@ from app.services.synchronization.full_sync import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-class GoogleFolderResponse(BaseModel):
-    id: str
-    name: str
-    parents: list[str] = Field(default_factory=list)
-
-
-class GoogleFolderPageResponse(BaseModel):
-    folders: list[GoogleFolderResponse]
-    next_page_token: str | None = None
 
 
 class GoogleFolderTreeResponse(BaseModel):
@@ -70,17 +57,6 @@ class SelectedFoldersRequest(BaseModel):
 class SelectedFolderResponse(BaseModel):
     id: str
     name: str
-
-
-class GoogleDocumentResponse(BaseModel):
-    id: str
-    title: str
-    mime_type: str
-    parents: list[str]
-    created_at: datetime | None
-    modified_at: datetime | None
-    version: str | None
-    web_url: str | None
 
 
 class SyncFailureResponse(BaseModel):
@@ -188,38 +164,6 @@ def get_google_drive_sync_run(
     return _sync_run_response(run)
 
 
-@google_drive_router.get(
-    "/folders",
-    response_model=GoogleFolderPageResponse,
-    summary="List owned Google Drive folders",
-)
-def get_google_drive_folders(
-    session: Annotated[Session, Depends(get_session)],
-    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    page_token: str | None = Query(default=None),
-    page_size: int = Query(default=100, ge=1, le=1000),
-) -> GoogleFolderPageResponse:
-    folder_page = list_google_drive_folders(
-        session,
-        get_settings(),
-        connection,
-        page_token=page_token,
-        page_size=page_size,
-    )
-
-    return GoogleFolderPageResponse(
-        folders=[
-            GoogleFolderResponse(
-                id=folder.id,
-                name=folder.name,
-                parents=list(folder.parents),
-            )
-            for folder in folder_page.folders
-        ],
-        next_page_token=folder_page.next_page_token,
-    )
-
-
 def _folder_node_response(node: GoogleFolderNode) -> GoogleFolderTreeResponse:
     return GoogleFolderTreeResponse(
         id=node.id,
@@ -307,42 +251,3 @@ def put_selected_google_drive_folders(
         validated_folders,
     )
     return [_selected_folder_response(folder) for folder in selected_folders]
-
-
-@google_drive_router.get(
-    "/documents/discover",
-    response_model=list[GoogleDocumentResponse],
-    summary="Discover eligible Google Docs in selected folders",
-)
-def discover_google_drive_documents(
-    session: Annotated[Session, Depends(get_session)],
-    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    response: Response,
-) -> list[GoogleDocumentResponse]:
-    selected_folder_ids = {
-        folder.google_folder_id for folder in list_selected_folders(session, connection.user_id)
-    }
-    discovery_result = discover_selected_google_docs(
-        session,
-        get_settings(),
-        connection,
-        selected_folder_ids,
-    )
-    if not discovery_result.complete:
-        response.status_code = 206
-        response.headers["X-Discovery-Partial"] = "true"
-        if discovery_result.warning:
-            response.headers["X-Discovery-Warning"] = discovery_result.warning
-    return [
-        GoogleDocumentResponse(
-            id=document.id,
-            title=document.name,
-            mime_type=document.mime_type,
-            parents=list(document.parents),
-            created_at=document.created_at,
-            modified_at=document.modified_at,
-            version=document.version,
-            web_url=document.web_url,
-        )
-        for document in discovery_result.files
-    ]

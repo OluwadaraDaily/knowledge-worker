@@ -10,7 +10,7 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.session import get_session
 from app.integrations.google.client import GoogleApiError
-from app.integrations.google.interfaces import GoogleDriveFolder, GoogleDriveFolderPage
+from app.integrations.google.interfaces import GoogleDriveFolder
 from app.main import create_app
 from app.services.google_drive.folder_hierarchy import GoogleFolderNode
 
@@ -60,61 +60,12 @@ def no_live_sync(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(google_drive_module, "find_live_sync_run", lambda *_args: None)
 
 
-def test_list_google_drive_folders_returns_a_page_and_forwards_pagination(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = create_app()
-    connection = GoogleConnection(
-        id=uuid4(),
-        user_id=uuid4(),
-        google_account_id="google-id",
-        email="user@example.com",
-        scopes=["drive.readonly"],
-    )
-    app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
-    calls: list[tuple[str | None, int]] = []
-    expected_page = GoogleDriveFolderPage(
-        folders=(GoogleDriveFolder(id="folder-1", name="Projects", parents=("root",)),),
-        next_page_token="next-page",
-    )
-
-    def fake_list_folders(
-        _session: Session,
-        _settings: Settings,
-        given_connection: GoogleConnection,
-        *,
-        page_token: str | None,
-        page_size: int,
-    ) -> GoogleDriveFolderPage:
-        assert given_connection is connection
-        calls.append((page_token, page_size))
-        return expected_page
-
-    monkeypatch.setattr(google_drive_module, "list_google_drive_folders", fake_list_folders)
-
-    try:
-        with TestClient(app) as test_client:
-            test_client.cookies.set("google_connection_id", str(connection.id))
-            response = test_client.get(
-                "/api/v1/drive/folders?page_token=previous-page&page_size=25"
-            )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "folders": [{"id": "folder-1", "name": "Projects", "parents": ["root"]}],
-        "next_page_token": "next-page",
-    }
-    assert calls == [("previous-page", 25)]
-
-
-def test_list_google_drive_folders_requires_a_connection() -> None:
+def test_google_drive_folder_tree_requires_a_connection() -> None:
     app = create_app()
     app.dependency_overrides[get_session] = lambda: ConnectionSession(None)
     try:
         with TestClient(app) as test_client:
-            response = test_client.get("/api/v1/drive/folders")
+            response = test_client.get("/api/v1/drive/folders/tree")
     finally:
         app.dependency_overrides.clear()
 
@@ -342,7 +293,7 @@ def test_selected_folders_reject_duplicate_ids() -> None:
         ),
     ],
 )
-def test_list_google_drive_folders_hides_provider_errors(
+def test_google_drive_folder_tree_hides_provider_errors(
     monkeypatch: pytest.MonkeyPatch,
     error: GoogleApiError,
     status_code: int,
@@ -359,14 +310,14 @@ def test_list_google_drive_folders_hides_provider_errors(
     app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
     monkeypatch.setattr(
         google_drive_module,
-        "list_google_drive_folders",
+        "list_google_folder_hierarchy",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(error),
     )
 
     try:
         with TestClient(app) as test_client:
             test_client.cookies.set("google_connection_id", str(connection.id))
-            response = test_client.get("/api/v1/drive/folders")
+            response = test_client.get("/api/v1/drive/folders/tree")
     finally:
         app.dependency_overrides.clear()
 
@@ -375,7 +326,7 @@ def test_list_google_drive_folders_hides_provider_errors(
     assert "provider response contains a secret" not in response.text
 
 
-def test_list_google_drive_folders_reports_rate_limits_with_retry_after(
+def test_google_drive_folder_tree_reports_rate_limits_with_retry_after(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = create_app()
@@ -389,7 +340,7 @@ def test_list_google_drive_folders_reports_rate_limits_with_retry_after(
     app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
     monkeypatch.setattr(
         google_drive_module,
-        "list_google_drive_folders",
+        "list_google_folder_hierarchy",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             GoogleApiError(
                 "Google API rate limit exceeded",
@@ -403,7 +354,7 @@ def test_list_google_drive_folders_reports_rate_limits_with_retry_after(
     try:
         with TestClient(app) as test_client:
             test_client.cookies.set("google_connection_id", str(connection.id))
-            response = test_client.get("/api/v1/drive/folders")
+            response = test_client.get("/api/v1/drive/folders/tree")
     finally:
         app.dependency_overrides.clear()
 

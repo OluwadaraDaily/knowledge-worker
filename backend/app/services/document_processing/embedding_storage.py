@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.models.chunk import Chunk
@@ -35,9 +34,6 @@ def embed_and_store_chunks(
                     raise ValueError("Embedding provider returned an unexpected vector dimension")
                 chunk.embedding = list(vector)
         session.commit()
-    except (SQLAlchemyError, ValueError):
-        session.rollback()
-        raise
     except Exception:
         session.rollback()
         raise

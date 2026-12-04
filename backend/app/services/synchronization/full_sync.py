@@ -235,10 +235,6 @@ def _record_removed(session: Session, run: SyncRun, result: Result[Any]) -> None
         logger.info("Removed %d documents that were deleted or left the selected folders", removed)
 
 
-def _mark_progress(session: Session, run: SyncRun) -> None:
-    session.commit()
-
-
 def _sync_document(
     session: Session,
     settings: Settings,
@@ -408,7 +404,7 @@ def run_initial_sync(
             selected_folder_ids,
         )
         run.documents_discovered = len(discovery.files)
-        _mark_progress(session, run)
+        session.commit()
         logger.info(
             "Discovered %d documents in %d selected folders (complete=%s)",
             len(discovery.files),
@@ -524,7 +520,7 @@ def run_incremental_sync(
             ],
         )
         run.documents_discovered = len(files)
-        _mark_progress(session, run)
+        session.commit()
         logger.info(
             "Change feed listed %d files; %d are Docs in selected folders",
             len(latest),
@@ -587,7 +583,7 @@ def _process_documents(
                     reason=result.reason or "unexpected",
                 )
             )
-        _mark_progress(session, run)
+        session.commit()
 
 
 RECONNECT_MESSAGE: Final = "Google access expired. Reconnect Google in Settings, then sync again."

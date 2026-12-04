@@ -7,12 +7,19 @@ from app.services.document_processing.embeddings import EmbeddingProvider
 PLACEHOLDER_API_KEYS = frozenset({"", "change-me"})
 
 
-def get_embedding_provider() -> EmbeddingProvider:
-    """Resolve the configured OpenAI embedding provider."""
+def configured_openai_api_key() -> str | None:
+    """The OpenAI key from settings, or None when it is missing or a placeholder."""
     settings = get_settings()
     api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else ""
-    if api_key.strip() in PLACEHOLDER_API_KEYS:
-        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+    return None if api_key.strip() in PLACEHOLDER_API_KEYS else api_key
+
+
+def get_optional_embedding_provider() -> EmbeddingProvider | None:
+    """Resolve embeddings when configured; metadata chat does not require them."""
+    api_key = configured_openai_api_key()
+    if api_key is None:
+        return None
+    settings = get_settings()
     return OpenAIEmbeddingProvider(
         api_key,
         model=settings.embedding_model,
@@ -20,11 +27,9 @@ def get_embedding_provider() -> EmbeddingProvider:
     )
 
 
-def get_optional_embedding_provider() -> EmbeddingProvider | None:
-    """Resolve embeddings when configured; metadata chat does not require them."""
-    try:
-        return get_embedding_provider()
-    except HTTPException as error:
-        if error.status_code == 503 and error.detail == "Embedding provider is not configured":
-            return None
-        raise
+def get_embedding_provider() -> EmbeddingProvider:
+    """Resolve the configured OpenAI embedding provider."""
+    provider = get_optional_embedding_provider()
+    if provider is None:
+        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+    return provider

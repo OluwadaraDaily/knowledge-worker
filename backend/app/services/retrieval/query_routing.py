@@ -5,7 +5,7 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-QueryStrategy = Literal["metadata", "vector", "hybrid"]
+QueryStrategy = Literal["metadata", "hybrid"]
 
 
 @dataclass(frozen=True, slots=True)

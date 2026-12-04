@@ -13,7 +13,6 @@ from app.integrations.google.interfaces import (
     GoogleDriveFile,
     GoogleDriveFilePage,
     GoogleDriveFolder,
-    GoogleDriveFolderLister,
     GoogleDriveFolderPage,
     GoogleDriveVerifier,
 )
@@ -208,39 +207,6 @@ def test_google_drive_request_refreshes_at_most_once(
 
     assert refresh_calls == 1
     assert fake_drive_client.access_tokens == ["expired-token", "fresh-token"]
-
-
-def test_list_google_drive_folders_uses_injected_drive_gateway(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = Settings()
-    connection = GoogleConnection(
-        user_id=UUID(int=0),
-        google_account_id="google-id",
-        email="user@example.com",
-        scopes=["drive.readonly"],
-    )
-    session = FakeSession()
-    session_as_orm = cast(Session, session)
-    fake_drive_client = FakeDriveClient()
-    drive_client: GoogleDriveFolderLister = fake_drive_client
-    monkeypatch.setattr(
-        google_connections_module,
-        "get_valid_google_access_token",
-        lambda *_args: "access-token",
-    )
-
-    page = google_connections_module.list_google_drive_folders(
-        session_as_orm,
-        settings,
-        connection,
-        page_token="previous-page",
-        page_size=25,
-        drive_client=drive_client,
-    )
-
-    assert page == fake_drive_client.folder_page
-    assert fake_drive_client.folder_requests == [("access-token", "previous-page", 25)]
 
 
 def test_list_all_google_drive_folders_follows_page_tokens(

@@ -62,14 +62,3 @@ class GroundedAnswer:
     answer: str
     citations: tuple[AnswerCitation, ...]
     sources: tuple[AnswerSource, ...] = ()
-
-
-class GroundedAnswerGenerator(Protocol):
-    """Application-facing contract for answering only from supplied evidence."""
-
-    def answer(
-        self,
-        question: str,
-        contexts: tuple[GroundedContext, ...],
-    ) -> GroundedAnswer:
-        """Return an answer whose citations refer to supplied context source IDs."""

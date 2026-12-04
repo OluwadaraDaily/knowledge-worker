@@ -21,7 +21,6 @@ from app.integrations.google.interfaces import (
     GoogleDriveFilePage,
     GoogleDriveFolder,
     GoogleDriveFolderLister,
-    GoogleDriveFolderPage,
     GoogleDriveVerifier,
 )
 from app.services.auth.credentials import get_valid_google_access_token, refresh_google_access_token
@@ -130,29 +129,6 @@ def fetch_google_document(
         settings,
         connection,
         lambda access_token: client.get_document(access_token, document_id),
-    )
-
-
-def list_google_drive_folders(
-    session: Session,
-    settings: Settings,
-    connection: GoogleConnection,
-    *,
-    page_token: str | None = None,
-    page_size: int = 100,
-    drive_client: GoogleDriveFolderLister | None = None,
-) -> GoogleDriveFolderPage:
-    """List one page of folders through a stored Google connection."""
-    client = drive_client if drive_client is not None else GoogleDriveClient()
-    return _run_with_google_access_token(
-        session,
-        settings,
-        connection,
-        lambda access_token: client.list_folders(
-            access_token,
-            page_token=page_token,
-            page_size=page_size,
-        ),
     )
 
 

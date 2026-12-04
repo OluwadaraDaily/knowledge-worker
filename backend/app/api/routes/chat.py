@@ -23,7 +23,6 @@ from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.metadata_retrieval import search_by_metadata
 from app.services.retrieval.query_routing import QueryStrategy, route_query
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult, normalize_result
-from app.services.retrieval.vector_retrieval import search_by_vector
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +69,7 @@ class ChatCitation(BaseModel):
 class ChatResponse(BaseModel):
     status: Literal["answered", "insufficient_evidence"]
     answer: str
-    strategy: Literal["metadata", "vector", "hybrid"]
+    strategy: QueryStrategy
     citations: list[ChatCitation]
     sources: list[ChatSource]
     retrieval: list[SearchResponse]
@@ -140,31 +139,15 @@ def _retrieve(
         raise HTTPException(status_code=503, detail="Embedding provider is not configured")
     if request.filters is not None and request.filters.model_dump(exclude_defaults=True):
         raise ValueError("filters are only supported for metadata questions")
-    if route.strategy == "vector":
-        vector_results = search_by_vector(
-            session,
-            connection.user_id,
-            request.question,
-            processing_plan,
-            embedding_provider,
-            top_k=request.top_k,
-        )
-    else:
-        hybrid_results = search_hybrid(
-            session,
-            connection.user_id,
-            request.question,
-            processing_plan,
-            embedding_provider,
-            top_k=request.top_k,
-        )
-    if route.strategy == "vector":
-        return route.strategy, tuple(
-            normalize_result(result, route.strategy) for result in vector_results
-        )
-    return route.strategy, tuple(
-        normalize_result(result, route.strategy) for result in hybrid_results
+    hybrid_results = search_hybrid(
+        session,
+        connection.user_id,
+        request.question,
+        processing_plan,
+        embedding_provider,
+        top_k=request.top_k,
     )
+    return route.strategy, tuple(normalize_result(result, "hybrid") for result in hybrid_results)
 
 
 @chat_router.post(
