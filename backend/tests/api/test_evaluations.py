@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.google import require_google_connection
 from app.api.routes import evaluations as evaluations_module
 from app.core.config import get_settings
@@ -220,7 +219,11 @@ class StartSession:
         return None
 
     def get(self, _model: object, plan_id: object) -> object | None:
-        return SimpleNamespace(id=PLAN_ID) if plan_id == PLAN_ID else None
+        if plan_id != PLAN_ID:
+            return None
+        # Differs from the .env default embeddings on purpose.
+        method = SimpleNamespace(model="text-embedding-3-large", dimensions=3072)
+        return SimpleNamespace(id=PLAN_ID, embedding_method=method)
 
 
 @pytest.fixture
@@ -239,10 +242,10 @@ def start_client(
     )
     monkeypatch.setattr(evaluations_module, "Session", StartSession)
     monkeypatch.setattr(evaluations_module, "get_engine", lambda: None)
+    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: "sk-test")
     app = create_app()
     app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
     app.dependency_overrides[get_session] = lambda: StartSession()
-    app.dependency_overrides[get_optional_embedding_provider] = lambda: object()
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -264,8 +267,15 @@ def test_starting_a_run_saves_it_in_the_background_and_reports_progress(
     calls: list[dict[str, object]] = []
 
     def fake_execute(*args: Any, on_question: Callable[[], None]) -> tuple[Path, None]:
-        _session, _user_id, path, dataset, _plan, strategy, top_k, _provider = args
-        calls.append({"path": path, "strategy": strategy, "top_k": top_k, "questions": 2})
+        _session, _user_id, path, dataset, _plan, strategy, top_k, provider = args
+        calls.append(
+            {
+                "path": path,
+                "strategy": strategy,
+                "top_k": top_k,
+                "embeddings": (provider.model, provider.dimensions),
+            }
+        )
         for _question in dataset.questions:
             on_question()
         return evals_dir / "runs" / "20261204T150000Z-my-docs-heading-aware-800-vector", None
@@ -282,8 +292,14 @@ def test_starting_a_run_saves_it_in_the_background_and_reports_progress(
         2,
         "my-docs",
     )
+    # Questions are embedded with the plan's model, whatever .env configures.
     assert calls == [
-        {"path": evals_dir / "my-docs.jsonl", "strategy": "vector", "top_k": 5, "questions": 2}
+        {
+            "path": evals_dir / "my-docs.jsonl",
+            "strategy": "vector",
+            "top_k": 5,
+            "embeddings": ("text-embedding-3-large", 3072),
+        }
     ]
     finished = start_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
     assert finished["status"] == "completed"
@@ -330,7 +346,7 @@ def test_runs_with_an_unusable_question_set_or_plan_are_refused(
 def test_vector_runs_need_an_embedding_key_but_keyword_runs_do_not(
     start_client: TestClient, monkeypatch: pytest.MonkeyPatch, evals_dir: Path
 ) -> None:
-    start_client.app.dependency_overrides[get_optional_embedding_provider] = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setattr(evaluations_module, "configured_openai_api_key", lambda: None)
     monkeypatch.setattr(
         evaluations_module,
         "execute_run",
@@ -423,12 +439,12 @@ def test_indexing_a_plan_runs_in_the_background_and_counts_failed_documents(
     def fake_index(
         _session: object,
         _user_id: object,
-        plan: object,
+        plan: Any,
         provider: Any,
         *,
         on_document: Callable[[bool], None],
     ) -> int:
-        seen.append((plan, provider.model, provider.dimensions))
+        seen.append((plan.id, provider.model, provider.dimensions))
         on_document(False)
         on_document(True)
         return 1
@@ -444,7 +460,7 @@ def test_indexing_a_plan_runs_in_the_background_and_counts_failed_documents(
         "fixed-750-75--text-embedding-3-large-1024",
         2,
     )
-    assert seen == [(SimpleNamespace(id=PLAN_ID), "text-embedding-3-large", 1024)]
+    assert seen == [(PLAN_ID, "text-embedding-3-large", 1024)]
     finished = plan_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
     assert (finished["status"], finished["done"], finished["failed"]) == ("completed", 2, 1)
     assert finished["result_id"] == str(PLAN_ID)

@@ -9,10 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.embeddings import (
-    configured_openai_api_key,
-    get_optional_embedding_provider,
-)
+from app.api.dependencies.embeddings import configured_openai_api_key
 from app.api.dependencies.google import require_google_connection
 from app.core.config import get_settings
 from app.db.models.document import Document
@@ -324,7 +321,6 @@ def start_run(
     background_tasks: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    provider: Annotated[EmbeddingProvider | None, Depends(get_optional_embedding_provider)],
 ) -> JobResponse:
     path = dataset_path(get_settings().evals_dir, request.dataset)
     if path is None:
@@ -333,10 +329,19 @@ def start_run(
         dataset = load_evaluation_dataset(path)
     except EvaluationDatasetError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    if session.get(ProcessingPlan, request.plan_id) is None:
+    plan = session.get(ProcessingPlan, request.plan_id)
+    if plan is None:
         raise HTTPException(status_code=404, detail="Processing plan was not found")
-    if request.strategy != "keyword" and provider is None:
-        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+    provider: EmbeddingProvider | None = None
+    if request.strategy != "keyword":
+        api_key = configured_openai_api_key()
+        if api_key is None:
+            raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+        # Questions must be embedded like the plan's chunks, not with the .env default.
+        method = plan.embedding_method
+        provider = OpenAIEmbeddingProvider(
+            api_key, model=method.model, dimensions=method.dimensions
+        )
     try:
         job = start_job("evaluation", dataset.name, len(dataset.questions))
     except JobAlreadyRunningError as error:
@@ -351,7 +356,7 @@ def start_run(
         request.plan_id,
         request.strategy,
         request.top_k,
-        provider if request.strategy != "keyword" else None,
+        provider,
     )
     return _job_response(job)
 
