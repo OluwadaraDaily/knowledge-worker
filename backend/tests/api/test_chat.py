@@ -134,7 +134,7 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
     request_id = result_response.headers["X-Request-ID"]
     request_lines = [r for r in caplog.records if r.__dict__.get("request_id") == request_id]
     messages = [record.getMessage() for record in request_lines]
-    assert messages[0] == "Routed to hybrid search (no metadata terms matched)"
+    assert messages[0] == "Routed to hybrid search"
     assert messages[1].startswith("Retrieved 1 results with hybrid search in ")
     assert messages[2].startswith("Answer status=answered with 1 citations from 1 sources in ")
     assert messages[3].startswith("POST /api/v1/chat -> 200 in ")
