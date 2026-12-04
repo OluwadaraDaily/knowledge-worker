@@ -13,6 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  repository-scans:
+    name: Secret and debug-statement scans
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
+      - name: Scan for secrets
+        run: ./scripts/check-secrets.sh
+
+      - name: Scan for debug statements
+        run: ./scripts/check-debug-statements.sh
+
   backend:
     name: Backend checks
     runs-on: ubuntu-latest
