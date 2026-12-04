@@ -143,10 +143,12 @@ function job(overrides: object = {}) {
   return {
     id: 'job-1',
     status: 'running',
-    dataset_name: 'my-docs',
-    questions: 28,
-    answered: 0,
-    run_id: null,
+    kind: 'evaluation',
+    label: 'my-docs',
+    total: 28,
+    done: 0,
+    failed: 0,
+    result_id: null,
     error: null,
     ...overrides,
   }
@@ -312,10 +314,10 @@ describe('EvalsPage', () => {
       ],
       'POST /evals/runs': [{ status: 202, body: job() }],
       'GET /evals/jobs/job-1': [
-        { status: 200, body: job({ answered: 14 }) },
+        { status: 200, body: job({ done: 14 }) },
         {
           status: 200,
-          body: job({ status: 'completed', answered: 28, run_id: 'new-run' }),
+          body: job({ status: 'completed', done: 28, result_id: 'new-run' }),
         },
       ],
     })
@@ -388,12 +390,14 @@ describe('EvalsPage', () => {
   it('shows the running evaluation instead of starting a second one', async () => {
     stubApi({
       'GET /evals/runs': [{ status: 200, body: [] }],
-      'POST /evals/runs': [{ status: 409 }],
+      'POST /evals/runs': [
+        { status: 409, body: { detail: 'An evaluation is already running' } },
+      ],
       'GET /evals/jobs/active': [
         { status: 404 },
-        { status: 200, body: job({ id: 'job-9', answered: 3 }) },
+        { status: 200, body: job({ id: 'job-9', done: 3 }) },
       ],
-      'GET /evals/jobs/job-9': [{ status: 200, body: job({ answered: 3 }) }],
+      'GET /evals/jobs/job-9': [{ status: 200, body: job({ done: 3 }) }],
     })
     renderEvals()
 
@@ -402,7 +406,7 @@ describe('EvalsPage', () => {
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'An evaluation is already running. Wait for it to finish.',
+      'An evaluation is already running',
     )
     expect(await screen.findByRole('progressbar')).toHaveAttribute(
       'aria-valuenow',
@@ -413,8 +417,8 @@ describe('EvalsPage', () => {
   it('picks up a run that was already going when the page opened', async () => {
     stubApi({
       'GET /evals/runs': [{ status: 200, body: [] }],
-      'GET /evals/jobs/active': [{ status: 200, body: job({ answered: 7 }) }],
-      'GET /evals/jobs/job-1': [{ status: 200, body: job({ answered: 7 }) }],
+      'GET /evals/jobs/active': [{ status: 200, body: job({ done: 7 }) }],
+      'GET /evals/jobs/job-1': [{ status: 200, body: job({ done: 7 }) }],
     })
     renderEvals()
 
@@ -444,7 +448,7 @@ describe('EvalsPage', () => {
     const run = await screen.findByRole('button', { name: 'Run evaluation' })
     fireEvent.click(run)
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Add an OpenAI API key to the backend to run vector or hybrid evaluations.',
+      'Add an OpenAI API key to the backend to use OpenAI embeddings.',
     )
 
     fireEvent.click(run)
@@ -466,5 +470,253 @@ describe('EvalsPage', () => {
     expect(
       await screen.findByText(/Add a question set to backend\/evals/),
     ).toBeVisible()
+  })
+
+  describe('new plans', () => {
+    const estimate = (overrides: object = {}) => ({
+      plan_name: 'fixed-750-75--text-embedding-3-large-1024',
+      plan_exists: false,
+      documents_total: 38,
+      documents_to_index: 38,
+      chunks: 49,
+      tokens: 27403,
+      cost_usd: 0.0036,
+      ...overrides,
+    })
+    const indexing = (overrides: object = {}) =>
+      job({
+        id: 'index-1',
+        kind: 'indexing',
+        label: 'fixed-750-75--text-embedding-3-large-1024',
+        total: 38,
+        ...overrides,
+      })
+
+    async function openPlanForm() {
+      const summary = await screen.findByText(
+        'Try another chunking setup or embedding model',
+      )
+      summary.closest('details')!.open = true
+    }
+
+    async function chooseFixed750Large() {
+      await openPlanForm()
+      fireEvent.change(screen.getByRole('combobox', { name: 'Chunking' }), {
+        target: { value: 'fixed_tokens' },
+      })
+      fireEvent.change(
+        screen.getByRole('spinbutton', { name: 'Words per chunk' }),
+        { target: { value: '750' } },
+      )
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Overlap' }), {
+        target: { value: '75' },
+      })
+      fireEvent.change(
+        screen.getByRole('combobox', { name: 'Embedding model' }),
+        { target: { value: 'text-embedding-3-large' } },
+      )
+      fireEvent.change(screen.getByRole('combobox', { name: 'Dimensions' }), {
+        target: { value: '1024' },
+      })
+    }
+
+    it('checks the cost first, then indexes and offers the new plan', async () => {
+      const fetchMock = stubApi({
+        'GET /evals/runs': [{ status: 200, body: [] }],
+        'POST /evals/plans/estimate': [{ status: 200, body: estimate() }],
+        'POST /evals/plans': [{ status: 202, body: indexing() }],
+        'GET /evals/jobs/index-1': [
+          { status: 200, body: indexing({ done: 20 }) },
+          {
+            status: 200,
+            body: indexing({
+              status: 'completed',
+              done: 38,
+              result_id: 'plan-new',
+            }),
+          },
+        ],
+      })
+      renderEvals()
+      await chooseFixed750Large()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Check cost' }))
+      expect(
+        await screen.findByText(/38 of 38 documents to index/),
+      ).toHaveTextContent('about 27,403 tokens · under $0.01')
+      const posted = (path: string) =>
+        fetchMock.mock.calls
+          .filter(
+            ([url, init]) => init?.method === 'POST' && url.endsWith(path),
+          )
+          .map(([, init]) => JSON.parse(String(init?.body)))
+      expect(posted('/evals/plans/estimate')).toEqual([
+        {
+          method: 'fixed_tokens',
+          chunk_size: 750,
+          chunk_overlap: 75,
+          model: 'text-embedding-3-large',
+          dimensions: 1024,
+        },
+      ])
+      expect(posted('/evals/plans')).toEqual([])
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Index 38 documents' }),
+      )
+
+      expect(
+        await screen.findByRole('progressbar', { name: 'Indexing progress' }),
+      ).toHaveAttribute('aria-valuenow', '20')
+      expect(
+        await screen.findByText(
+          'fixed-750-75--text-embedding-3-large-1024 is ready. Choose it under New run to evaluate it.',
+          {},
+          { timeout: 3000 },
+        ),
+      ).toBeInTheDocument()
+      expect(posted('/evals/plans')).toHaveLength(1)
+      const planLoads = fetchMock.mock.calls.filter(([url]) =>
+        url.endsWith('/evals/plans'),
+      )
+      // Loaded for New run, then again so the new plan can be chosen.
+      expect(
+        planLoads.filter(([, init]) => init?.method !== 'POST'),
+      ).toHaveLength(2)
+    })
+
+    it('drops a cost check when the setup changes and keeps dimensions valid', async () => {
+      stubApi({
+        'GET /evals/runs': [{ status: 200, body: [] }],
+        'POST /evals/plans/estimate': [{ status: 200, body: estimate() }],
+      })
+      renderEvals()
+      await chooseFixed750Large()
+      fireEvent.click(screen.getByRole('button', { name: 'Check cost' }))
+      await screen.findByText(/38 of 38 documents to index/)
+
+      fireEvent.change(
+        screen.getByRole('combobox', { name: 'Embedding model' }),
+        { target: { value: 'text-embedding-3-small' } },
+      )
+
+      expect(screen.queryByText(/documents to index/)).not.toBeInTheDocument()
+      // 1024 is not offered by the small model, so it moves to its largest size.
+      expect(screen.getByRole('combobox', { name: 'Dimensions' })).toHaveValue(
+        '1536',
+      )
+    })
+
+    it('says when a plan has nothing left to index', async () => {
+      stubApi({
+        'GET /evals/runs': [{ status: 200, body: [] }],
+        'POST /evals/plans/estimate': [
+          { status: 200, body: estimate({ documents_to_index: 0 }) },
+        ],
+      })
+      renderEvals()
+      await openPlanForm()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Check cost' }))
+
+      expect(
+        await screen.findByText(/Every document is already indexed/),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /^Index / }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('reports documents that failed and that indexing again retries them', async () => {
+      stubApi({
+        'GET /evals/runs': [{ status: 200, body: [] }],
+        'GET /evals/jobs/active': [
+          {
+            status: 200,
+            body: indexing({ status: 'running', done: 10 }),
+          },
+        ],
+        'GET /evals/jobs/index-1': [
+          {
+            status: 200,
+            body: indexing({
+              status: 'completed',
+              done: 38,
+              failed: 2,
+              result_id: 'plan-new',
+            }),
+          },
+        ],
+      })
+      renderEvals()
+      await openPlanForm()
+
+      expect(
+        await screen.findByText(
+          'Indexed 36 of 38 documents; 2 failed (see the backend log). Index again to retry them.',
+        ),
+      ).toBeInTheDocument()
+      // An indexing job is not shown as an evaluation.
+      expect(screen.queryByText(/questions from/)).not.toBeInTheDocument()
+    })
+
+    it.each([
+      [
+        {
+          status: 409,
+          body: {
+            detail: 'Wait for the running sync to finish, then index the plan',
+          },
+        },
+        'Wait for the running sync to finish, then index the plan',
+      ],
+      [
+        {
+          status: 503,
+          body: { detail: 'Embedding provider is not configured' },
+        },
+        'Add an OpenAI API key to the backend to use OpenAI embeddings.',
+      ],
+    ])('explains why indexing could not start (%#)', async (reply, message) => {
+      stubApi({
+        'GET /evals/runs': [{ status: 200, body: [] }],
+        'POST /evals/plans/estimate': [{ status: 200, body: estimate() }],
+        'POST /evals/plans': [reply],
+      })
+      renderEvals()
+      await openPlanForm()
+      fireEvent.click(screen.getByRole('button', { name: 'Check cost' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Index 38 documents' }),
+      )
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    })
+
+    it('shows the backend reason when a setup is refused', async () => {
+      stubApi({
+        'GET /evals/runs': [{ status: 200, body: [] }],
+        'POST /evals/plans/estimate': [
+          {
+            status: 422,
+            body: {
+              detail: [
+                {
+                  msg: 'Value error, Overlap can be at most half the chunk size',
+                },
+              ],
+            },
+          },
+        ],
+      })
+      renderEvals()
+      await openPlanForm()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Check cost' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Overlap can be at most half the chunk size',
+      )
+    })
   })
 })

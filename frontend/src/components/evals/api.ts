@@ -67,14 +67,38 @@ export type Plan = {
   total_documents: number
 }
 
-export type EvaluationJob = {
+export type Job = {
   id: string
+  kind: 'evaluation' | 'indexing'
   status: 'running' | 'completed' | 'failed'
-  dataset_name: string
-  questions: number
-  answered: number
-  run_id: string | null
+  /** The question set being asked, or the plan being indexed. */
+  label: string
+  /** Questions to ask, or documents to index. */
+  total: number
+  done: number
+  /** Documents that could not be indexed. */
+  failed: number
+  /** The saved run, or the indexed plan's id. */
+  result_id: string | null
   error: string | null
+}
+
+export type PlanSpec = {
+  method: 'heading_aware' | 'fixed_tokens'
+  chunk_size: number
+  chunk_overlap: number
+  model: string
+  dimensions: number
+}
+
+export type IndexingEstimate = {
+  plan_name: string
+  plan_exists: boolean
+  documents_total: number
+  documents_to_index: number
+  chunks: number
+  tokens: number
+  cost_usd: number
 }
 
 export type StartRun = {
@@ -87,8 +111,7 @@ export type StartRun = {
 export const RECONNECT_MESSAGE = 'Reconnect Google to see your evaluations.'
 
 const START_ERRORS: Record<number, string> = {
-  409: 'An evaluation is already running. Wait for it to finish.',
-  503: 'Add an OpenAI API key to the backend to run vector or hybrid evaluations.',
+  503: 'Add an OpenAI API key to the backend to use OpenAI embeddings.',
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -101,14 +124,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       response.status === 401
         ? RECONNECT_MESSAGE
         : init?.method === 'POST'
-          ? (START_ERRORS[response.status] ?? 'Could not start the evaluation.')
+          ? (START_ERRORS[response.status] ?? 'Could not start. Try again.')
           : 'Could not load evaluation runs.'
-    if (init?.method === 'POST' && [404, 422].includes(response.status)) {
-      // These details name the question set or plan, never private text.
+    if (init?.method === 'POST' && [404, 409, 422].includes(response.status)) {
+      // These details name the question set, plan, or running job, never private text.
       const body = (await response.json().catch(() => null)) as {
         detail?: unknown
       } | null
-      if (typeof body?.detail === 'string') message = body.detail
+      const detail = body?.detail
+      if (typeof detail === 'string') message = detail
+      // Field validation errors arrive as a list; show the first one's message.
+      else if (Array.isArray(detail) && typeof detail[0]?.msg === 'string')
+        message = detail[0].msg.replace(/^Value error, /, '')
     }
     throw new ApiError(response.status, message)
   }
@@ -132,23 +159,33 @@ export function fetchPlans() {
 }
 
 export function fetchJob(id: string) {
-  return request<EvaluationJob>(`/evals/jobs/${encodeURIComponent(id)}`)
+  return request<Job>(`/evals/jobs/${encodeURIComponent(id)}`)
 }
 
 /** The evaluation running now, or null when none is. */
 export async function fetchActiveJob() {
   try {
-    return await request<EvaluationJob>('/evals/jobs/active')
+    return await request<Job>('/evals/jobs/active')
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null
     throw error
   }
 }
 
+const postJson = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
 export function startRun(body: StartRun) {
-  return request<EvaluationJob>('/evals/runs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  return request<Job>('/evals/runs', postJson(body))
+}
+
+export function estimatePlan(spec: PlanSpec) {
+  return request<IndexingEstimate>('/evals/plans/estimate', postJson(spec))
+}
+
+export function indexPlan(spec: PlanSpec) {
+  return request<Job>('/evals/plans', postJson(spec))
 }

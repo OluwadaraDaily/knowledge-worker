@@ -1,28 +1,18 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Play } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { ApiError } from '../../lib/api'
 import { LoadError } from '../LoadError'
-import {
-  fetchActiveJob,
-  fetchDatasets,
-  fetchJob,
-  fetchPlans,
-  startRun,
-} from './api'
-import type { EvaluationJob, RunSummary } from './api'
+import { fetchDatasets, fetchPlans, startRun } from './api'
+import type { Job, RunSummary } from './api'
+import { JobProgress } from './JobProgress'
 import { STRATEGY_LABELS } from './runs'
+import { field, fieldLabel, primaryButton } from './styles'
+import { useJob } from './useJob'
 
-const JOB_POLL_MS = 1000
 const MAX_TOP_K = 50
-
-const field =
-  'w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60'
-const fieldLabel = 'flex flex-col gap-1.5 text-sm font-medium text-text'
-const primaryButton =
-  'inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border-0 bg-accent px-3.5 text-sm font-medium text-accent-fg transition-[background-color,transform] duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-hover disabled:text-subtle'
 
 const STRATEGIES = Object.keys(STRATEGY_LABELS) as RunSummary['strategy'][]
 
@@ -32,7 +22,7 @@ export function NewRunForm({
 }: {
   preferredDataset: string | null
   /** Called once when a run started here is saved. */
-  onFinished: (job: EvaluationJob) => void
+  onFinished: (job: Job) => void
 }) {
   const datasets = useQuery({
     queryKey: ['eval-datasets'],
@@ -44,37 +34,13 @@ export function NewRunForm({
     queryFn: fetchPlans,
     retry: false,
   })
-  // Picks up a run started before this page was opened, e.g. after a reload.
-  const activeJob = useQuery({
-    queryKey: ['eval-active-job'],
-    queryFn: fetchActiveJob,
-    retry: false,
-  })
-
-  const [startedJobId, setStartedJobId] = useState<string | null>(null)
-  const jobId = startedJobId ?? activeJob.data?.id ?? null
-  const job = useQuery({
-    queryKey: ['eval-job', jobId],
-    queryFn: () => fetchJob(jobId!),
-    enabled: jobId !== null,
-    retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.status === 'running' ? JOB_POLL_MS : false,
-  })
+  const { job, track, refreshActive } = useJob('evaluation', onFinished)
   const start = useMutation({
     mutationFn: startRun,
-    onSuccess: (started) => setStartedJobId(started.id),
-    // Someone else's run is going: show its progress instead.
-    onError: () => void activeJob.refetch(),
+    onSuccess: (started) => track(started.id),
+    // Another job is going: show its progress if it is an evaluation.
+    onError: refreshActive,
   })
-
-  const reported = useRef<string | null>(null)
-  useEffect(() => {
-    if (job.data?.status === 'completed' && reported.current !== job.data.id) {
-      reported.current = job.data.id
-      onFinished(job.data)
-    }
-  }, [job.data, onFinished])
 
   const usableDatasets = (datasets.data ?? []).filter(
     (dataset) => dataset.error === null,
@@ -239,28 +205,10 @@ export function NewRunForm({
       </div>
 
       {job.data?.status === 'running' && (
-        <div className="flex flex-col gap-2">
-          <p role="status" className="m-0 text-sm text-muted tabular-nums">
-            Answered {job.data.answered} of {job.data.questions} questions from{' '}
-            {job.data.dataset_name}…
-          </p>
-          <div
-            className="h-1.5 overflow-hidden rounded-full bg-hover"
-            role="progressbar"
-            aria-label="Evaluation progress"
-            aria-valuemin={0}
-            aria-valuemax={job.data.questions}
-            aria-valuenow={job.data.answered}
-          >
-            {/* scaleX instead of width keeps the animation off layout. */}
-            <div
-              className="h-full origin-left rounded-full bg-accent transition-transform duration-300 ease-out motion-reduce:transition-none"
-              style={{
-                transform: `scaleX(${job.data.answered / Math.max(job.data.questions, 1)})`,
-              }}
-            />
-          </div>
-        </div>
+        <JobProgress
+          job={job.data}
+          message={`Answered ${job.data.done} of ${job.data.total} questions from ${job.data.label}…`}
+        />
       )}
       {job.data?.status === 'completed' && (
         <p role="status" className="m-0 text-sm text-muted">

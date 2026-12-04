@@ -4,8 +4,9 @@ import { useState } from 'react'
 
 import { LoadError, linkClass } from '../components/LoadError'
 import { fetchRun, fetchRuns } from '../components/evals/api'
-import type { EvaluationJob } from '../components/evals/api'
+import type { Job } from '../components/evals/api'
 import { CompareTable } from '../components/evals/CompareTable'
+import { NewPlanForm } from '../components/evals/NewPlanForm'
 import { NewRunForm } from '../components/evals/NewRunForm'
 import { RunPicker } from '../components/evals/RunPicker'
 import { MAX_COMPARED, defaultSelection } from '../components/evals/runs'
@@ -45,12 +46,12 @@ export function EvalsPage() {
     new Set(compared.map((run) => run.dataset_sha256)).size > 1
 
   const queryClient = useQueryClient()
-  const showFinishedRun = (job: EvaluationJob) => {
+  const showFinishedRun = (job: Job) => {
     void queryClient.invalidateQueries({ queryKey: ['eval-runs'] })
-    if (job.run_id === null) return
+    if (job.result_id === null) return
     // The new run joins what is compared now; the oldest column makes room if full.
-    setChosenDataset(job.dataset_name)
-    setChosenRuns([job.run_id, ...selected].slice(0, MAX_COMPARED))
+    setChosenDataset(job.label)
+    setChosenRuns([job.result_id, ...selected].slice(0, MAX_COMPARED))
   }
 
   const toggleRun = (id: string) =>
@@ -86,6 +87,14 @@ export function EvalsPage() {
             New run
           </h2>
           <NewRunForm preferredDataset={dataset} onFinished={showFinishedRun} />
+          <details className="group mt-1">
+            <summary className="cursor-pointer rounded-sm text-sm font-medium text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+              Try another chunking setup or embedding model
+            </summary>
+            <div className="mt-3">
+              <NewPlanForm />
+            </div>
+          </details>
         </section>
       )}
 
