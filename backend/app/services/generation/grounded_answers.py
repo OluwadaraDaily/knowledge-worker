@@ -160,14 +160,11 @@ class GroundedAnswerService(GroundedAnswerGenerator):
         if not usable_contexts:
             logger.info("No usable evidence; skipping the language model")
             return _insufficient()
-        try:
-            messages = build_grounded_messages(question.strip(), usable_contexts)
-            response = self._provider.complete(messages)
-            parsed = _decode_response(response, usable_contexts)
-        except Exception:
-            # Logged so provider outages are not mistaken for missing evidence.
-            logger.exception("Grounded answer generation failed")
-            return _insufficient()
+        messages = build_grounded_messages(question.strip(), usable_contexts)
+        # Provider failures (bad key, rate limit, outage) propagate: reporting them as
+        # "not enough information" would hide a fixable problem behind a wrong answer.
+        response = self._provider.complete(messages)
+        parsed = _decode_response(response, usable_contexts)
         if parsed is None:
             logger.warning("Model reply was not a valid cited answer; treating as insufficient")
             return _insufficient()

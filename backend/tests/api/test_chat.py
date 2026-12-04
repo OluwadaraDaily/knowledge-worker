@@ -171,7 +171,7 @@ def test_chat_returns_insufficient_evidence_without_retrieval(
     assert result_response.json()["citations"] == []
 
 
-def test_chat_returns_insufficient_evidence_when_llm_provider_fails(
+def test_chat_reports_llm_provider_failure_as_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = _config()
@@ -190,12 +190,9 @@ def test_chat_returns_insufficient_evidence_when_llm_provider_fails(
     finally:
         app.dependency_overrides.clear()
 
-    assert result_response.status_code == 200
-    payload = result_response.json()
-    assert payload["status"] == "insufficient_evidence"
-    assert payload["answer"] == "I could not find enough information in your documents."
-    assert payload["citations"] == []
-    assert payload["sources"] == []
+    # A provider outage must not look like "your documents lack this information".
+    assert result_response.status_code == 503
+    assert result_response.json() == {"detail": "Chat service is temporarily unavailable"}
     assert "provider secret" not in result_response.text
 
 

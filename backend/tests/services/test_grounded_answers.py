@@ -3,6 +3,7 @@ from uuid import UUID
 
 import pytest
 
+from app.integrations.openai.client import OpenAIError
 from app.services.generation import GroundedAnswerService, GroundedContext, LLMMessage
 
 
@@ -132,24 +133,13 @@ def test_invalid_or_uncited_provider_output_becomes_insufficient_evidence(respon
     assert result.sources == ()
 
 
-def test_provider_failure_becomes_insufficient_evidence_and_is_logged(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    result = GroundedAnswerService(Provider(error=TimeoutError())).answer("Question", (context(),))
+def test_provider_failure_is_raised_not_reported_as_missing_evidence() -> None:
+    error = OpenAIError("OpenAI rejected the credentials", kind="authentication")
 
-    assert result.status == "insufficient_evidence"
-    assert result.answer == "I could not find enough information in your documents."
-    assert result.citations == ()
-    assert "Grounded answer generation failed" in caplog.text
+    with pytest.raises(OpenAIError) as raised:
+        GroundedAnswerService(Provider(error=error)).answer("Question", (context(),))
 
-
-def test_provider_failure_does_not_expose_provider_error() -> None:
-    result = GroundedAnswerService(Provider(error=RuntimeError("provider secret"))).answer(
-        "Question", (context(),)
-    )
-
-    assert result.status == "insufficient_evidence"
-    assert "provider secret" not in result.answer
+    assert raised.value is error
 
 
 def test_missing_or_blank_evidence_does_not_call_provider() -> None:
