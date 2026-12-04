@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.cli import run_evaluation
 from app.integrations.openai.client import OpenAIError
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.evaluation import execution
 from app.services.evaluation.datasets import EvaluationQuestion, load_evaluation_dataset
 from app.services.evaluation.runner import RetrievedChunk, first_relevant_rank, run_questions
 
@@ -133,8 +134,7 @@ def _run(
 
     monkeypatch.setattr(run_evaluation, "_plan", find_plan)
     monkeypatch.setattr(run_evaluation, "_single_user_id", lambda _session: UUID(int=2))
-    monkeypatch.setattr(run_evaluation, "_file_ids_by_document", lambda *_: {})
-    monkeypatch.setattr(run_evaluation, "_searcher", searcher)
+    monkeypatch.setattr(execution, "searcher", searcher)
     stdout, stderr = io.StringIO(), io.StringIO()
     exit_code = run_evaluation.main(
         args,

@@ -34,6 +34,8 @@ from app.services.document_processing.processing_plans import (
     ensure_default_processing_plan,
     ensure_fixed_baseline_plan,
 )
+from app.services.evaluation.datasets import load_evaluation_dataset
+from app.services.evaluation.execution import execute_run
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.vector_retrieval import search_by_vector
@@ -341,3 +343,41 @@ def test_run_detail_reads_document_titles_from_the_database(
         get_settings.cache_clear()
 
     assert detail.document_titles == {"integration-doc": "Integration document"}
+
+
+def test_an_evaluation_run_searches_the_database_and_saves_its_record(
+    session: Session, tmp_path: Path
+) -> None:
+    user, plan = _indexed_document(session)
+    dataset_file = tmp_path / "reefs.jsonl"
+    dataset_file.write_text(
+        json.dumps(
+            {
+                "id": "q-01",
+                "question": "What do coral reefs shelter?",
+                "reference_answer": "Fish.",
+                "category": "direct_fact",
+                "sources": [{"google_file_id": "integration-doc", "keywords": ["coral"]}],
+            }
+        )
+        + "\n"
+    )
+    answered: list[None] = []
+
+    run_dir, metrics = execute_run(
+        session,
+        user.id,
+        dataset_file,
+        load_evaluation_dataset(dataset_file),
+        plan,
+        "keyword",
+        5,
+        None,
+        on_question=lambda: answered.append(None),
+    )
+
+    assert (metrics.mrr, len(answered)) == (1.0, 1)
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["results"][0]["retrieved"][0] == ["integration-doc", 1]
+    assert (run_dir / "dataset.jsonl").read_bytes() == dataset_file.read_bytes()
+    assert run_dir.parent == tmp_path / "runs"

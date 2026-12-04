@@ -1,11 +1,8 @@
 """Run an evaluation dataset against one processing plan and retrieval strategy."""
 
 import argparse
-import json
 import sys
-from collections.abc import Callable, Sequence
-from dataclasses import asdict
-from datetime import UTC, datetime
+from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 from uuid import UUID
@@ -16,19 +13,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_embedding_provider
-from app.db.models.document import Document
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.user import User
 from app.db.session import get_engine
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.evaluation.datasets import EvaluationDatasetError, load_evaluation_dataset
-from app.services.evaluation.metrics import calculate_metrics
-from app.services.evaluation.runner import RetrievedChunk, run_questions
-from app.services.retrieval.hybrid_retrieval import HybridSearchResult, search_hybrid
-from app.services.retrieval.keyword_retrieval import KeywordSearchResult, search_by_keyword
-from app.services.retrieval.vector_retrieval import VectorSearchResult, search_by_vector
-
-STRATEGIES = ("vector", "keyword", "hybrid")
+from app.services.evaluation.execution import MAX_TOP_K, STRATEGIES, execute_run
 
 
 class RunError(Exception):
@@ -46,7 +36,9 @@ def main(
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--strategy", choices=STRATEGIES, required=True)
     parser.add_argument("--plan", help="processing plan name (default: the active plan)")
-    parser.add_argument("--top-k", type=int, default=10, choices=range(1, 51), metavar="1-50")
+    parser.add_argument(
+        "--top-k", type=int, default=10, choices=range(1, MAX_TOP_K + 1), metavar=f"1-{MAX_TOP_K}"
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as exit_:
@@ -58,31 +50,14 @@ def main(
         stderr.write(f"Invalid dataset: {error}\n")
         return 1
 
-    started_at = datetime.now(UTC)
     try:
         with (session_factory or _default_session)() as session:
             plan = _plan(session, args.plan)
             user_id = _single_user_id(session)
             provider = None if args.strategy == "keyword" else _provider(provider_factory)
-            file_ids = _file_ids_by_document(session, user_id)
-            search = _searcher(
-                session, user_id, plan, provider, args.strategy, args.top_k, file_ids
+            run_dir, metrics = execute_run(
+                session, user_id, args.dataset, dataset, plan, args.strategy, args.top_k, provider
             )
-            results = run_questions(dataset, search)
-            config = {
-                "processing_plan": {
-                    "id": str(plan.id),
-                    "name": plan.name,
-                    "chunking_name": plan.chunking_method.name,
-                    "chunking_method": plan.chunking_method.method,
-                    "chunk_size": plan.chunking_method.chunk_size,
-                    "chunk_overlap": plan.chunking_method.chunk_overlap,
-                    "embedding_model": plan.embedding_method.model,
-                    "embedding_dimensions": plan.embedding_method.dimensions,
-                },
-                "strategy": args.strategy,
-                "top_k": args.top_k,
-            }
     except (RunError, RuntimeError) as error:
         stderr.write(f"Could not run the evaluation: {error}\n")
         return 1
@@ -93,24 +68,6 @@ def main(
             "Start PostgreSQL and run the Alembic migrations.\n"
         )
         return 1
-    finished_at = datetime.now(UTC)
-
-    stamp = started_at.strftime("%Y%m%dT%H%M%SZ")
-    chunking = config["processing_plan"]["chunking_name"]
-    run_dir = args.dataset.parent / "runs" / f"{stamp}-{dataset.name}-{chunking}-{args.strategy}"
-    run_dir.mkdir(parents=True, exist_ok=False)
-    # The copy keeps the exact questions this run used; re-run by passing it as the dataset.
-    (run_dir / "dataset.jsonl").write_bytes(args.dataset.read_bytes())
-    metrics = calculate_metrics(results, args.top_k)
-    record = {
-        "dataset": {"name": dataset.name, "sha256": dataset.sha256},
-        **config,
-        "started_at": started_at.isoformat(),
-        "finished_at": finished_at.isoformat(),
-        "metrics": asdict(metrics),
-        "results": [asdict(result) for result in results],
-    }
-    (run_dir / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
     hits = ", ".join(f"Hit@{k} {value:.2f}" for k, value in metrics.hit_at.items())
     lines = [f"{metrics.questions} questions: {hits}, MRR {metrics.mrr:.3f}"]
@@ -144,37 +101,6 @@ def _provider(factory: Callable[[], EmbeddingProvider]) -> EmbeddingProvider:
         return factory()
     except HTTPException:
         raise RunError("the embedding provider is not configured; set OPENAI_API_KEY") from None
-
-
-def _file_ids_by_document(session: Session, user_id: UUID) -> dict[UUID, str]:
-    rows = session.execute(
-        select(Document.id, Document.google_file_id).where(Document.user_id == user_id)
-    )
-    return {document_id: file_id for document_id, file_id in rows}
-
-
-def _searcher(
-    session: Session,
-    user_id: UUID,
-    plan: ProcessingPlan,
-    provider: EmbeddingProvider | None,
-    strategy: str,
-    top_k: int,
-    file_ids: dict[UUID, str],
-) -> Callable[[str], Sequence[RetrievedChunk]]:
-    def search(query: str) -> Sequence[RetrievedChunk]:
-        results: Sequence[KeywordSearchResult | VectorSearchResult | HybridSearchResult]
-        if strategy == "keyword":
-            results = search_by_keyword(session, user_id, query, plan, top_k=top_k)
-        elif strategy == "vector":
-            assert provider is not None
-            results = search_by_vector(session, user_id, query, plan, provider, top_k=top_k)
-        else:
-            assert provider is not None
-            results = search_hybrid(session, user_id, query, plan, provider, top_k=top_k)
-        return [RetrievedChunk(file_ids[r.document_id], r.chunk_number, r.content) for r in results]
-
-    return search
 
 
 def _default_session() -> Session:
