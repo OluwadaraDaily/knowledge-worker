@@ -5,16 +5,21 @@ these are failures, so the checks can never silently stop running. Every test ru
 inside a transaction that is always rolled back.
 """
 
+import json
 import os
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.api.routes.evaluations import get_plans, get_run
+from app.core.config import get_settings
 from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.document_chunk_set import DocumentChunkSet
@@ -254,3 +259,85 @@ def test_keyword_search_with_only_stop_words_returns_nothing(session: Session) -
     user, plan = _indexed_document(session)
 
     assert search_by_keyword(session, user.id, "what is the", plan, top_k=5) == ()
+
+
+def test_plan_list_counts_only_current_ready_documents_of_this_user(session: Session) -> None:
+    user, plan_a = _indexed_document(session)
+    document = session.scalars(select(Document).where(Document.user_id == user.id)).one()
+    document.content_hash = "integration-hash"
+    plan_b = ensure_fixed_baseline_plan(session, "fixed-500-50", plan_a.embedding_method)
+    # Plan B only has chunks for an older version of the Doc, so it has not indexed it.
+    create_document_chunk_set(
+        session,
+        document,
+        CONTENT,
+        "older-hash",
+        plan_b,
+        chunker_for(plan_b.chunking_method),
+        TopicProvider(),
+    )
+    other_user = User(email="someone-else@example.com")
+    session.add(other_user)
+    session.flush()
+    session.add(
+        Document(
+            user_id=other_user.id,
+            google_file_id="other-doc",
+            title="Other",
+            mime_type="application/vnd.google-apps.document",
+        )
+    )
+    session.flush()
+
+    plans = {
+        plan.name: (plan.indexed_documents, plan.total_documents, plan.is_active)
+        for plan in get_plans(session, SimpleNamespace(user_id=user.id))  # type: ignore[arg-type]
+    }
+
+    assert plans[plan_a.name] == (1, 1, True)
+    assert plans[plan_b.name] == (0, 1, False)
+
+
+def test_run_detail_reads_document_titles_from_the_database(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user, _plan = _indexed_document(session)
+    run_id = "20261204T140243Z-my-docs-heading-aware-800-vector"
+    run_dir = tmp_path / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "dataset": {"name": "my-docs", "sha256": "abc"},
+                "processing_plan": {
+                    "id": "plan",
+                    "name": "plan",
+                    "chunking_method": "heading_aware",
+                    "chunk_size": 800,
+                    "chunk_overlap": None,
+                    "embedding_model": "integration-test-model",
+                    "embedding_dimensions": 3,
+                },
+                "strategy": "vector",
+                "top_k": 10,
+                "started_at": "2026-12-04T14:02:43+00:00",
+                "finished_at": "2026-12-04T14:02:50+00:00",
+                "metrics": {
+                    "questions": 1,
+                    "hit_at": {"1": 1.0},
+                    "mrr": 1.0,
+                    "not_found": [],
+                    "failed": {},
+                },
+                "results": [{"id": "q-01", "rank": 1, "retrieved": [["integration-doc", 0]]}],
+            }
+        )
+    )
+    monkeypatch.setenv("EVALS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        detail = get_run(run_id, session, SimpleNamespace(user_id=user.id))  # type: ignore[arg-type]
+    finally:
+        get_settings.cache_clear()
+
+    assert detail.document_titles == {"integration-doc": "Integration document"}
