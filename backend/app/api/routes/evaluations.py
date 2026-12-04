@@ -1,28 +1,51 @@
+import logging
 from datetime import datetime
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.google import require_google_connection
 from app.core.config import get_settings
 from app.db.models.document import Document
 from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
-from app.db.session import get_session
+from app.db.session import get_engine, get_session
+from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.evaluation.datasets import (
+    EvaluationDataset,
+    EvaluationDatasetError,
+    load_evaluation_dataset,
+)
+from app.services.evaluation.execution import MAX_TOP_K, Strategy, execute_run
+from app.services.evaluation.jobs import (
+    EvaluationAlreadyRunningError,
+    EvaluationJob,
+    active_job,
+    fail_job,
+    finish_job,
+    get_job,
+    record_answer,
+    start_job,
+)
 from app.services.evaluation.run_store import (
     RunMetrics,
     RunPlan,
     RunRecord,
+    dataset_path,
     list_datasets,
     list_runs,
     load_run,
     load_run_questions,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class DatasetResponse(BaseModel):
@@ -211,3 +234,133 @@ def get_run(
         ],
         document_titles=titles,
     )
+
+
+class StartRunRequest(BaseModel):
+    dataset: str = Field(min_length=1, max_length=200)
+    plan_id: UUID
+    strategy: Strategy
+    top_k: int = Field(default=10, ge=1, le=MAX_TOP_K)
+
+
+class EvaluationJobResponse(BaseModel):
+    id: str
+    status: Literal["running", "completed", "failed"]
+    dataset_name: str
+    questions: int
+    answered: int
+    run_id: str | None
+    error: str | None
+
+
+def _job_response(job: EvaluationJob) -> EvaluationJobResponse:
+    return EvaluationJobResponse.model_validate(job, from_attributes=True)
+
+
+def _run_in_background(
+    job_id: str,
+    user_id: UUID,
+    path: Path,
+    dataset: EvaluationDataset,
+    plan_id: UUID,
+    strategy: Strategy,
+    top_k: int,
+    provider: EmbeddingProvider | None,
+) -> None:
+    """Run with its own session (the request's is closed) and record the outcome."""
+    try:
+        with Session(get_engine()) as session:
+            plan = session.get(ProcessingPlan, plan_id)
+            if plan is None:
+                fail_job(job_id, "The processing plan no longer exists.")
+                return
+            run_dir, _metrics = execute_run(
+                session,
+                user_id,
+                path,
+                dataset,
+                plan,
+                strategy,
+                top_k,
+                provider,
+                on_question=lambda: record_answer(job_id),
+            )
+    except Exception:
+        # Failed questions are recorded inside the run; reaching here means nothing was saved.
+        logger.exception("Evaluation job %s failed", job_id)
+        fail_job(job_id, "The evaluation could not be completed. Check the backend log.")
+        return
+    finish_job(job_id, run_dir.name)
+    logger.info("Evaluation job %s saved run %s", job_id, run_dir.name)
+
+
+@evaluations_router.post(
+    "/runs",
+    response_model=EvaluationJobResponse,
+    status_code=202,
+    summary="Start an evaluation run in the background",
+)
+def start_run(
+    request: StartRunRequest,
+    background_tasks: BackgroundTasks,
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+    provider: Annotated[EmbeddingProvider | None, Depends(get_optional_embedding_provider)],
+) -> EvaluationJobResponse:
+    path = dataset_path(get_settings().evals_dir, request.dataset)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Question set was not found")
+    try:
+        dataset = load_evaluation_dataset(path)
+    except EvaluationDatasetError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if session.get(ProcessingPlan, request.plan_id) is None:
+        raise HTTPException(status_code=404, detail="Processing plan was not found")
+    if request.strategy != "keyword" and provider is None:
+        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+    try:
+        job = start_job(dataset.name, len(dataset.questions))
+    except EvaluationAlreadyRunningError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    # shortcut: in-process background task; see the note in evaluation/jobs.py.
+    background_tasks.add_task(
+        _run_in_background,
+        job.id,
+        connection.user_id,
+        path,
+        dataset,
+        request.plan_id,
+        request.strategy,
+        request.top_k,
+        provider if request.strategy != "keyword" else None,
+    )
+    return _job_response(job)
+
+
+@evaluations_router.get(
+    "/jobs/active",
+    response_model=EvaluationJobResponse,
+    summary="Return the evaluation that is running now",
+)
+def get_active_job(
+    _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> EvaluationJobResponse:
+    job = active_job()
+    if job is None:
+        raise HTTPException(status_code=404, detail="No evaluation is running")
+    return _job_response(job)
+
+
+@evaluations_router.get(
+    "/jobs/{job_id}",
+    response_model=EvaluationJobResponse,
+    summary="Return the progress of an evaluation started from the API",
+)
+def get_evaluation_job(
+    job_id: str,
+    _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> EvaluationJobResponse:
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Evaluation job was not found")
+    return _job_response(job)

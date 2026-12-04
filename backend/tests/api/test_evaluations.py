@@ -1,16 +1,20 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.google import require_google_connection
+from app.api.routes import evaluations as evaluations_module
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.main import create_app
+from app.services.evaluation import jobs as jobs_module
 
 QUESTION = {
     "id": "q-01",
@@ -197,3 +201,161 @@ def test_evals_api_requires_a_google_connection(evals_dir: Path) -> None:
         ]
 
     assert [response.status_code for response in responses] == [401, 401, 401, 401]
+
+
+PLAN_ID = uuid4()
+
+
+class StartSession:
+    """Answers plan lookups for the request and for the background job."""
+
+    def __init__(self, *_args: object) -> None:
+        pass
+
+    def __enter__(self) -> "StartSession":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def get(self, _model: object, plan_id: object) -> object | None:
+        return SimpleNamespace(id=PLAN_ID) if plan_id == PLAN_ID else None
+
+
+@pytest.fixture
+def no_jobs() -> Iterator[None]:
+    jobs_module._jobs.clear()
+    yield
+    jobs_module._jobs.clear()
+
+
+@pytest.fixture
+def start_client(
+    evals_dir: Path, no_jobs: None, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    (evals_dir / "my-docs.jsonl").write_text(
+        json.dumps(QUESTION) + "\n" + json.dumps({**QUESTION, "id": "q-02"}) + "\n"
+    )
+    monkeypatch.setattr(evaluations_module, "Session", StartSession)
+    monkeypatch.setattr(evaluations_module, "get_engine", lambda: None)
+    app = create_app()
+    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
+    app.dependency_overrides[get_session] = lambda: StartSession()
+    app.dependency_overrides[get_optional_embedding_provider] = lambda: object()
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def _start(client: TestClient, **overrides: object) -> Any:
+    body: dict[str, object] = {
+        "dataset": "my-docs",
+        "plan_id": str(PLAN_ID),
+        "strategy": "vector",
+        "top_k": 5,
+    }
+    return client.post("/api/v1/evals/runs", json={**body, **overrides})
+
+
+def test_starting_a_run_saves_it_in_the_background_and_reports_progress(
+    start_client: TestClient, monkeypatch: pytest.MonkeyPatch, evals_dir: Path
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_execute(*args: Any, on_question: Callable[[], None]) -> tuple[Path, None]:
+        _session, _user_id, path, dataset, _plan, strategy, top_k, _provider = args
+        calls.append({"path": path, "strategy": strategy, "top_k": top_k, "questions": 2})
+        for _question in dataset.questions:
+            on_question()
+        return evals_dir / "runs" / "20261204T150000Z-my-docs-heading-aware-800-vector", None
+
+    monkeypatch.setattr(evaluations_module, "execute_run", fake_execute)
+
+    started = _start(start_client)
+
+    assert started.status_code == 202
+    job = started.json()
+    assert (job["status"], job["questions"], job["dataset_name"]) == ("running", 2, "my-docs")
+    assert calls == [
+        {"path": evals_dir / "my-docs.jsonl", "strategy": "vector", "top_k": 5, "questions": 2}
+    ]
+    finished = start_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
+    assert finished["status"] == "completed"
+    assert finished["answered"] == 2
+    assert finished["run_id"] == "20261204T150000Z-my-docs-heading-aware-800-vector"
+    assert start_client.get("/api/v1/evals/jobs/active").status_code == 404
+
+
+def test_only_one_evaluation_runs_at_a_time(start_client: TestClient) -> None:
+    running = jobs_module.start_job("my-docs", 28)
+
+    response = _start(start_client)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "An evaluation is already running"}
+    active = start_client.get("/api/v1/evals/jobs/active").json()
+    assert active["id"] == running.id
+
+
+@pytest.mark.parametrize(
+    ("overrides", "status_code", "detail"),
+    [
+        ({"dataset": "missing"}, 404, "Question set was not found"),
+        ({"dataset": "../my-docs"}, 404, "Question set was not found"),
+        ({"dataset": "broken"}, 422, "broken.jsonl line 1: invalid JSON"),
+        ({"plan_id": str(uuid4())}, 404, "Processing plan was not found"),
+    ],
+)
+def test_runs_with_an_unusable_question_set_or_plan_are_refused(
+    start_client: TestClient,
+    evals_dir: Path,
+    overrides: dict[str, object],
+    status_code: int,
+    detail: str,
+) -> None:
+    (evals_dir / "broken.jsonl").write_text("{not json\n")
+
+    response = _start(start_client, **overrides)
+
+    assert (response.status_code, response.json()) == (status_code, {"detail": detail})
+    assert jobs_module.active_job() is None
+
+
+def test_vector_runs_need_an_embedding_key_but_keyword_runs_do_not(
+    start_client: TestClient, monkeypatch: pytest.MonkeyPatch, evals_dir: Path
+) -> None:
+    start_client.app.dependency_overrides[get_optional_embedding_provider] = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        evaluations_module,
+        "execute_run",
+        lambda *_args, **_kwargs: (evals_dir / "runs" / "20261204T150000Z-x", None),
+    )
+
+    refused = _start(start_client, strategy="hybrid")
+    started = _start(start_client, strategy="keyword")
+
+    assert refused.status_code == 503
+    assert refused.json() == {"detail": "Embedding provider is not configured"}
+    assert started.status_code == 202
+
+
+def test_a_run_that_cannot_finish_is_reported_without_its_error_text(
+    start_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("question text that must not leak")
+
+    monkeypatch.setattr(evaluations_module, "execute_run", explode)
+
+    job = _start(start_client).json()
+    failed = start_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
+
+    assert failed["status"] == "failed"
+    assert failed["error"] == "The evaluation could not be completed. Check the backend log."
+    assert "must not leak" not in json.dumps(failed)
+    # A failed job no longer blocks the next one.
+    assert _start(start_client).status_code == 202
+
+
+def test_unknown_jobs_are_not_found(start_client: TestClient) -> None:
+    assert start_client.get("/api/v1/evals/jobs/nope").status_code == 404

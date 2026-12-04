@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 RUN_ID_PATTERN = re.compile(r"^\d{8}T\d{6}Z-[A-Za-z0-9_.-]+$")
 
 
+# Dataset names are file stems such as "my-docs"; anything else could name a path elsewhere.
+DATASET_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
 class RunDataset(BaseModel):
     name: str
     sha256: str
@@ -84,6 +88,14 @@ def list_datasets(evals_dir: Path) -> list[DatasetSummary]:
             continue
         summaries.append(DatasetSummary(dataset.name, len(dataset.questions), dataset.sha256, None))
     return summaries
+
+
+def dataset_path(evals_dir: Path, name: str) -> Path | None:
+    """The dataset file with this name directly inside evals_dir, if it exists."""
+    if not DATASET_NAME_PATTERN.match(name):
+        return None
+    path = evals_dir / f"{name}.jsonl"
+    return path if path.is_file() else None
 
 
 def list_runs(evals_dir: Path) -> list[tuple[str, RunRecord]]:
