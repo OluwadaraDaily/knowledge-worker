@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -12,8 +13,8 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_state import SyncState
 from app.services.document_processing.chunking import BASELINE_FIXED_CONFIGURATIONS
 
-HEADING_AWARE_METHOD = "heading_aware"
-FIXED_TOKENS_METHOD = "fixed_tokens"
+HEADING_AWARE_METHOD: Literal["heading_aware"] = "heading_aware"
+FIXED_TOKENS_METHOD: Literal["fixed_tokens"] = "fixed_tokens"
 DEFAULT_HEADING_AWARE_MAX_TOKENS = 800
 NAME_MAX_LENGTH = 100
 
@@ -217,6 +218,80 @@ def ensure_default_processing_plan(
     )
 
 
+@dataclass(frozen=True)
+class PlanSpec:
+    """A chunking setup plus an embedding model; names follow the plans made so far."""
+
+    method: Literal["heading_aware", "fixed_tokens"]
+    chunk_size: int
+    chunk_overlap: int | None  # fixed-token chunking only
+    model: str
+    dimensions: int
+
+    @property
+    def chunking_name(self) -> str:
+        if self.method == HEADING_AWARE_METHOD:
+            return f"heading-aware-{self.chunk_size}"
+        return f"fixed-{self.chunk_size}-{self.chunk_overlap or 0}"
+
+    @property
+    def embedding_name(self) -> str:
+        return f"{self.model}-{self.dimensions}"
+
+    @property
+    def plan_name(self) -> str:
+        return f"{self.chunking_name}--{self.embedding_name}"
+
+
+def find_plan(session: Session, spec: PlanSpec) -> ProcessingPlan | None:
+    return _find_by_name(session, ProcessingPlan, spec.plan_name)
+
+
+def ensure_plan(session: Session, spec: PlanSpec) -> ProcessingPlan:
+    """Create or reuse the methods and the (inactive) plan this spec describes."""
+    overlap = spec.chunk_overlap if spec.method == FIXED_TOKENS_METHOD else None
+    chunking_method = _find_by_name(session, ChunkingMethod, spec.chunking_name)
+    if chunking_method is None:
+        chunking_method = create_chunking_method(
+            session,
+            name=spec.chunking_name,
+            method=spec.method,
+            chunk_size=spec.chunk_size,
+            chunk_overlap=overlap,
+        )
+    elif (chunking_method.method, chunking_method.chunk_size, chunking_method.chunk_overlap) != (
+        spec.method,
+        spec.chunk_size,
+        overlap,
+    ):
+        raise ProcessingPlanError(f"Chunking method {spec.chunking_name!r} has different settings")
+
+    embedding_method = _find_by_name(session, EmbeddingMethod, spec.embedding_name)
+    if embedding_method is None:
+        embedding_method = create_embedding_method(
+            session, name=spec.embedding_name, model=spec.model, dimensions=spec.dimensions
+        )
+    elif (embedding_method.model, embedding_method.dimensions) != (spec.model, spec.dimensions):
+        raise ProcessingPlanError(
+            f"Embedding method {spec.embedding_name!r} has different settings"
+        )
+
+    plan = find_plan(session, spec)
+    if plan is None:
+        return create_processing_plan(
+            session,
+            name=spec.plan_name,
+            chunking_method_id=chunking_method.id,
+            embedding_method_id=embedding_method.id,
+        )
+    if (plan.chunking_method_id, plan.embedding_method_id) != (
+        chunking_method.id,
+        embedding_method.id,
+    ):
+        raise ProcessingPlanError(f"Processing plan {spec.plan_name!r} uses different methods")
+    return plan
+
+
 def ensure_fixed_baseline_plan(
     session: Session, baseline: str, embedding_method: EmbeddingMethod
 ) -> ProcessingPlan:
@@ -225,37 +300,16 @@ def ensure_fixed_baseline_plan(
     if configuration is None:
         raise ProcessingPlanError(f"Unknown baseline chunking configuration: {baseline}")
     chunk_size, chunk_overlap = configuration
-    chunking_method = _find_by_name(session, ChunkingMethod, baseline)
-    if chunking_method is None:
-        chunking_method = create_chunking_method(
-            session,
-            name=baseline,
-            method=FIXED_TOKENS_METHOD,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-        )
-    elif (chunking_method.method, chunking_method.chunk_size, chunking_method.chunk_overlap) != (
-        FIXED_TOKENS_METHOD,
-        chunk_size,
-        chunk_overlap,
-    ):
-        raise ProcessingPlanError(f"Chunking method {baseline!r} has different settings")
-
-    plan_name = f"{baseline}--{embedding_method.name}"
-    plan = _find_by_name(session, ProcessingPlan, plan_name)
-    if plan is None:
-        return create_processing_plan(
-            session,
-            name=plan_name,
-            chunking_method_id=chunking_method.id,
-            embedding_method_id=embedding_method.id,
-        )
-    if (plan.chunking_method_id, plan.embedding_method_id) != (
-        chunking_method.id,
-        embedding_method.id,
-    ):
-        raise ProcessingPlanError(f"Processing plan {plan_name!r} uses different methods")
-    return plan
+    return ensure_plan(
+        session,
+        PlanSpec(
+            FIXED_TOKENS_METHOD,
+            chunk_size,
+            chunk_overlap,
+            embedding_method.model,
+            embedding_method.dimensions,
+        ),
+    )
 
 
 def _find_by_name[NamedModel: (ChunkingMethod, EmbeddingMethod, ProcessingPlan)](
