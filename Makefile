@@ -3,7 +3,7 @@ FRONTEND_DIR := frontend
 PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
-	typecheck format format-check test test-backend build db-up migrate \
+	typecheck format format-check test test-backend test-frontend build db-up migrate \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
 	run-evaluation index-baseline-plans eval-report rotate-token-key
 
@@ -15,8 +15,8 @@ help:
 		'lint           Run backend and frontend linters' \
 		'typecheck      Run backend type checking' \
 		'format         Format configured source code' \
-		'format-check   Check configured source formatting' \
-		'test           Run backend tests' \
+		'format-check   Check backend and frontend formatting' \
+		'test           Run backend and frontend tests' \
 		'build          Build the frontend for production' \
 		'db-up          Start local services from Docker Compose' \
 		'migrate        Apply database migrations' \
@@ -54,11 +54,15 @@ format:
 
 format-check:
 	$(PYTHON_BIN)/ruff format --check $(BACKEND_DIR)
+	npm --prefix $(FRONTEND_DIR) run format:check
 
-test: test-backend
+test: test-backend test-frontend
 
 test-backend:
 	$(PYTHON_BIN)/pytest $(BACKEND_DIR)
+
+test-frontend:
+	npm --prefix $(FRONTEND_DIR) run test
 
 build:
 	npm --prefix $(FRONTEND_DIR) run build

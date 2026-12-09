@@ -5,4 +5,5 @@ set -eu
 ROOT_DIR=$(git rev-parse --show-toplevel)
 "$ROOT_DIR/scripts/check-secrets.sh"
 "$ROOT_DIR/scripts/check-debug-statements.sh"
-make -C "$ROOT_DIR" lint typecheck test build
+# Same checks as CI (.github/workflows/ci.yml), so a push that passes here passes there.
+make -C "$ROOT_DIR" lint format-check typecheck test build
