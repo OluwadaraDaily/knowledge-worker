@@ -13,7 +13,6 @@ from app.core.config import Settings
 from app.db.models.oauth_state import OAuthState
 from app.db.session import get_session
 from app.main import create_app
-from app.services.auth import oauth
 from app.services.auth.oauth import (
     GoogleOAuthClient,
     OAuthExchangeError,
@@ -166,7 +165,7 @@ def _token_client(
     monkeypatch: pytest.MonkeyPatch, replies: list[httpx.Response | Exception]
 ) -> tuple[GoogleOAuthClient, list[httpx.Request]]:
     """A client whose token endpoint answers with `replies` in order; sleeps are skipped."""
-    monkeypatch.setattr(oauth.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("app.services.auth.oauth.time.sleep", lambda _seconds: None)
     requests: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
