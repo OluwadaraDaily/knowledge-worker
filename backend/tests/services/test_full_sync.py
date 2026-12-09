@@ -552,6 +552,7 @@ def _incremental_setup(
     processed: list[str],
     *,
     fail: set[str] = frozenset(),  # type: ignore[assignment]
+    fail_reason: str | None = None,
 ) -> tuple[GoogleConnection, SyncRun, SyncState]:
     connection = _connection()
     run = SyncRun(
@@ -579,7 +580,7 @@ def _incremental_setup(
         drive_file = cast(GoogleDriveFile, args[3])
         processed.append(drive_file.id)
         if drive_file.id in fail:
-            return full_sync.DocumentSyncResult("failed")
+            return full_sync.DocumentSyncResult("failed", reason=fail_reason)
         return full_sync.DocumentSyncResult("indexed", ingested=True)
 
     monkeypatch.setattr(full_sync, "list_all_drive_changes", list_changes)
@@ -700,6 +701,73 @@ def test_incremental_sync_keeps_the_bookmark_when_a_document_fails(
     assert result.status == PARTIALLY_FAILED
     assert result.documents_failed == 1
     assert state.change_page_token == "old"
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+@pytest.mark.parametrize("reason", ["rate_limit", "embedding_rate_limit"])
+def test_sync_stops_at_the_first_rate_limit_and_leaves_the_rest_for_next_time(
+    monkeypatch: pytest.MonkeyPatch, reason: str, incremental: bool
+) -> None:
+    processed: list[str] = []
+    files = tuple(_file(f"doc-{number}") for number in range(1, 5))
+    changes = tuple(GoogleDriveChange(file.id, file) for file in files)
+    connection, run, state = _incremental_setup(
+        monkeypatch, changes, processed, fail={"doc-2"}, fail_reason=reason
+    )
+    monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: "new")
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult(files, complete=True),
+    )
+    monkeypatch.setattr(full_sync, "_remove_unlisted_documents", lambda *_args: None)
+    session = FakeSession([])
+
+    if incremental:
+        result = full_sync.run_incremental_sync(
+            cast(Session, session),
+            Settings(),
+            connection,
+            cast(EmbeddingProvider, FakeProvider()),
+            run,
+            state,
+        )
+    else:
+        result = run_initial_sync(
+            cast(Session, session),
+            Settings(),
+            connection,
+            cast(EmbeddingProvider, FakeProvider()),
+            run,
+        )
+
+    # doc-3 and doc-4 are never requested, so no more quota is spent.
+    assert processed == ["doc-1", "doc-2"]
+    assert result.status == PARTIALLY_FAILED
+    assert result.error_message == full_sync.RATE_LIMIT_MESSAGE
+    assert (result.documents_indexed, result.documents_failed) == (1, 1)
+    # The bookmark stays put, so the next sync picks up the unprocessed documents.
+    assert state.change_page_token == "old"
+
+
+def test_sync_keeps_going_after_a_non_rate_limit_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    processed: list[str] = []
+    changes = tuple(GoogleDriveChange(f"doc-{n}", _file(f"doc-{n}")) for n in range(1, 4))
+    connection, run, state = _incremental_setup(
+        monkeypatch, changes, processed, fail={"doc-1"}, fail_reason="transient"
+    )
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, FakeSession([])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert processed == ["doc-1", "doc-2", "doc-3"]
+    assert result.error_message == "One or more documents could not be synchronized"
 
 
 def test_incremental_sync_with_no_changes_still_advances_the_bookmark(

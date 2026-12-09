@@ -426,12 +426,16 @@ def run_initial_sync(
                 change_token=change_token,
             )
 
-        _process_documents(
+        rate_limited = _process_documents(
             session, settings, connection, provider, run, discovery.files, selected_folders
         )
 
-        if run.documents_failed or not discovery.complete:
-            message = discovery.warning or "One or more documents could not be synchronized"
+        if rate_limited or run.documents_failed or not discovery.complete:
+            message = (
+                rate_limited
+                or discovery.warning
+                or "One or more documents could not be synchronized"
+            )
             return _finish(session, run, PARTIALLY_FAILED, message)
         return _finish(session, run, COMPLETED, connection=connection, change_token=change_token)
     except Exception:
@@ -523,14 +527,20 @@ def run_incremental_sync(
             len(files),
         )
 
-        if files:
+        rate_limited = (
             _process_documents(
                 session, settings, connection, provider, run, files, selected_folders
             )
-        if run.documents_failed:
-            # Keep the old bookmark so the failed documents are retried next time.
+            if files
+            else None
+        )
+        if rate_limited or run.documents_failed:
+            # Keep the old bookmark so the failed and unprocessed documents are retried next time.
             return _finish(
-                session, run, PARTIALLY_FAILED, "One or more documents could not be synchronized"
+                session,
+                run,
+                PARTIALLY_FAILED,
+                rate_limited or "One or more documents could not be synchronized",
             )
         return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
     except Exception:
@@ -545,12 +555,16 @@ def _process_documents(
     run: SyncRun,
     files: Sequence[GoogleDriveFile],
     selected_folders: Sequence[IndexedFolder],
-) -> None:
-    """Ingest and index each file, committing run counters after every document."""
+) -> str | None:
+    """Ingest and index each file, committing run counters after every document.
+
+    Stops at the first rate-limited document and returns a message saying so: every
+    later request would hit the same limit and only use up more quota. None otherwise.
+    """
     processing_plan = get_active_processing_plan(session)
     chunker = _chunker_for(processing_plan.chunking_method)
     folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
-    for drive_file in files:
+    for index, drive_file in enumerate(files):
         result = _sync_document(
             session,
             settings,
@@ -580,9 +594,24 @@ def _process_documents(
                 )
             )
         session.commit()
+        if result.reason in RATE_LIMIT_REASONS:
+            logger.warning(
+                "Sync run %s stopped early: %s; %d documents left for the next sync",
+                run.id,
+                result.reason,
+                len(files) - index - 1,
+            )
+            return RATE_LIMIT_MESSAGE
+    return None
 
 
 RECONNECT_MESSAGE: Final = "Google access expired. Reconnect Google in Settings, then sync again."
+# Reason codes that stop a sync early: Google or OpenAI is limiting requests.
+RATE_LIMIT_REASONS: Final = frozenset({"rate_limit", "embedding_rate_limit"})
+RATE_LIMIT_MESSAGE: Final = (
+    "Sync paused because too many requests were sent. Sync again in a few minutes to finish "
+    "the rest."
+)
 GOOGLE_UNAVAILABLE_MESSAGE: Final = (
     "Google is temporarily unavailable. Sync again in a few minutes."
 )
