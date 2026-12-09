@@ -13,6 +13,8 @@ const REASONS: Record<string, string> = {
   processing: 'The document content could not be read.',
   embedding_authentication:
     'The indexing service rejected its API key. Check the server configuration.',
+  embedding_quota:
+    'The OpenAI account has no remaining credit. Add credit or raise the spending limit, then sync again.',
   embedding_rate_limit:
     'The indexing service is limiting requests. Sync again later.',
   embedding_transient:

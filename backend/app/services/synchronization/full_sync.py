@@ -304,7 +304,14 @@ def _sync_document(
     except Exception as error:
         session.rollback()
         stage: Literal["ingestion", "indexing"] = "indexing" if ingested else "ingestion"
-        if isinstance(error, OpenAIError) and error.kind == "authentication":
+        if isinstance(error, OpenAIError) and error.kind == "quota":
+            logger.error(
+                "Document %s failed %s: the OpenAI account has no remaining credit; "
+                "add credit or raise the spending limit, then sync again",
+                drive_file.id,
+                stage,
+            )
+        elif isinstance(error, OpenAIError) and error.kind == "authentication":
             # A configuration problem, not a code bug: say exactly what to fix, no traceback.
             logger.error(
                 "Document %s failed %s: OpenAI rejected the API key; "
@@ -558,8 +565,8 @@ def _process_documents(
 ) -> str | None:
     """Ingest and index each file, committing run counters after every document.
 
-    Stops at the first rate-limited document and returns a message saying so: every
-    later request would hit the same limit and only use up more quota. None otherwise.
+    Stops at the first failure listed in STOP_MESSAGES (a rate limit or no OpenAI credit)
+    and returns its message: every later document would fail the same way. None otherwise.
     """
     processing_plan = get_active_processing_plan(session)
     chunker = _chunker_for(processing_plan.chunking_method)
@@ -594,24 +601,32 @@ def _process_documents(
                 )
             )
         session.commit()
-        if result.reason in RATE_LIMIT_REASONS:
+        if result.reason in STOP_MESSAGES:
             logger.warning(
                 "Sync run %s stopped early: %s; %d documents left for the next sync",
                 run.id,
                 result.reason,
                 len(files) - index - 1,
             )
-            return RATE_LIMIT_MESSAGE
+            return STOP_MESSAGES[result.reason]
     return None
 
 
 RECONNECT_MESSAGE: Final = "Google access expired. Reconnect Google in Settings, then sync again."
-# Reason codes that stop a sync early: Google or OpenAI is limiting requests.
-RATE_LIMIT_REASONS: Final = frozenset({"rate_limit", "embedding_rate_limit"})
 RATE_LIMIT_MESSAGE: Final = (
     "Sync paused because too many requests were sent. Sync again in a few minutes to finish "
     "the rest."
 )
+OUT_OF_CREDIT_MESSAGE: Final = (
+    "Sync stopped: the OpenAI account has no remaining credit. Add credit or raise the "
+    "spending limit, then sync again."
+)
+# Reason codes that stop a sync early, because every later document would fail the same way.
+STOP_MESSAGES: Final = {
+    "rate_limit": RATE_LIMIT_MESSAGE,
+    "embedding_rate_limit": RATE_LIMIT_MESSAGE,
+    "embedding_quota": OUT_OF_CREDIT_MESSAGE,
+}
 GOOGLE_UNAVAILABLE_MESSAGE: Final = (
     "Google is temporarily unavailable. Sync again in a few minutes."
 )

@@ -17,6 +17,7 @@ from app.api.routes.search import SearchResponse, _response
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
+from app.integrations.openai.client import OpenAIError
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.generation import GroundedAnswerService, GroundedContext, LLMProvider
 from app.services.retrieval.hybrid_retrieval import search_hybrid
@@ -25,6 +26,10 @@ from app.services.retrieval.query_routing import QueryStrategy, route_query
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult, normalize_result
 
 logger = logging.getLogger(__name__)
+OUT_OF_CREDIT_DETAIL = (
+    "The OpenAI account has no remaining credit. Add credit or raise the spending limit, "
+    "then try again."
+)
 
 
 class ChatFilters(BaseModel):
@@ -197,6 +202,14 @@ def chat(
         logger.exception("Chat retrieval failed in the database")
         raise HTTPException(
             status_code=503, detail="Chat retrieval is temporarily unavailable"
+        ) from error
+    except OpenAIError as error:
+        if error.kind == "quota":
+            logger.error("Chat request failed: the OpenAI account has no remaining credit")
+            raise HTTPException(status_code=503, detail=OUT_OF_CREDIT_DETAIL) from error
+        logger.exception("Chat request failed")
+        raise HTTPException(
+            status_code=503, detail="Chat service is temporarily unavailable"
         ) from error
     except Exception as error:
         logger.exception("Chat request failed")

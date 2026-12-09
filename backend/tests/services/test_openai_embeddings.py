@@ -105,6 +105,36 @@ def test_embed_gives_up_after_repeated_rate_limits(no_sleep: list[float]) -> Non
     assert len(no_sleep) == 2
 
 
+@pytest.mark.parametrize("field", ["code", "type"])
+def test_embed_fails_fast_when_the_account_is_out_of_credit(
+    no_sleep: list[float], field: str
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(429, json={"error": {field: "insufficient_quota"}})
+
+    with pytest.raises(OpenAIError) as error:
+        _provider(handler).embed(("text",))
+
+    # Waiting never restores credit, so one request and no retries.
+    assert error.value.kind == "quota"
+    assert (len(requests), no_sleep) == (1, [])
+
+
+def test_embed_still_retries_an_ordinary_rate_limit_with_an_error_body(
+    no_sleep: list[float],
+) -> None:
+    with pytest.raises(OpenAIError) as error:
+        _provider(
+            lambda _request: httpx.Response(429, json={"error": {"code": "rate_limit_exceeded"}})
+        ).embed(("text",))
+
+    assert error.value.kind == "rate_limit"
+    assert len(no_sleep) == 2
+
+
 def test_embed_retries_server_errors_then_fails_as_transient(no_sleep: list[float]) -> None:
     with pytest.raises(OpenAIError) as error:
         _provider(lambda _request: httpx.Response(503)).embed(("text",))

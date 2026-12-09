@@ -704,8 +704,8 @@ def test_incremental_sync_keeps_the_bookmark_when_a_document_fails(
 
 
 @pytest.mark.parametrize("incremental", [False, True])
-@pytest.mark.parametrize("reason", ["rate_limit", "embedding_rate_limit"])
-def test_sync_stops_at_the_first_rate_limit_and_leaves_the_rest_for_next_time(
+@pytest.mark.parametrize("reason", ["rate_limit", "embedding_rate_limit", "embedding_quota"])
+def test_sync_stops_at_a_rate_limit_or_no_credit_and_leaves_the_rest_for_next_time(
     monkeypatch: pytest.MonkeyPatch, reason: str, incremental: bool
 ) -> None:
     processed: list[str] = []
@@ -741,10 +741,10 @@ def test_sync_stops_at_the_first_rate_limit_and_leaves_the_rest_for_next_time(
             run,
         )
 
-    # doc-3 and doc-4 are never requested, so no more quota is spent.
+    # doc-3 and doc-4 are never requested: they would fail the same way.
     assert processed == ["doc-1", "doc-2"]
     assert result.status == PARTIALLY_FAILED
-    assert result.error_message == full_sync.RATE_LIMIT_MESSAGE
+    assert result.error_message == full_sync.STOP_MESSAGES[reason]
     assert (result.documents_indexed, result.documents_failed) == (1, 1)
     # The bookmark stays put, so the next sync picks up the unprocessed documents.
     assert state.change_page_token == "old"

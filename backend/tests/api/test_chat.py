@@ -15,6 +15,7 @@ from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
+from app.integrations.openai.client import OpenAIError
 from app.main import create_app
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
 
@@ -43,6 +44,13 @@ class LLMProvider:
 
     def complete(self, _messages: object) -> str:
         return self.response
+
+
+class OutOfCreditLLMProvider:
+    model = "test-llm"
+
+    def complete(self, _messages: object) -> str:
+        raise OpenAIError("OpenAI account has no remaining credit", kind="quota")
 
 
 class FailingLLMProvider:
@@ -194,6 +202,27 @@ def test_chat_reports_llm_provider_failure_as_unavailable(
     assert result_response.status_code == 503
     assert result_response.json() == {"detail": "Chat service is temporarily unavailable"}
     assert "provider secret" not in result_response.text
+
+
+def test_chat_says_when_the_openai_account_is_out_of_credit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    result = _result(uuid4(), uuid4())
+    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
+    app = _app(config, _connection(), "{}")
+    app.dependency_overrides[get_llm_provider] = OutOfCreditLLMProvider
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/chat",
+                json={"question": "What did the study find?", "processing_plan_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": chat_module.OUT_OF_CREDIT_DETAIL}
 
 
 @pytest.mark.parametrize(

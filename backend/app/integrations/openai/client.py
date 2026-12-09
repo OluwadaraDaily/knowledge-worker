@@ -6,7 +6,9 @@ from urllib.parse import urlparse
 
 import httpx
 
-OpenAIErrorKind = Literal["authentication", "rate_limit", "transient", "upstream", "malformed"]
+OpenAIErrorKind = Literal[
+    "authentication", "quota", "rate_limit", "transient", "upstream", "malformed"
+]
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,11 @@ def _post(
                     kind="authentication",
                     status_code=status_code,
                 )
+            if status_code == 429 and _is_out_of_credit(response):
+                # Same status as a rate limit, but waiting never fixes it: don't retry.
+                raise OpenAIError(
+                    "OpenAI account has no remaining credit", kind="quota", status_code=429
+                )
             if status_code == 429 or status_code in OPENAI_RETRYABLE_STATUS_CODES:
                 if not is_last_attempt:
                     time.sleep(_retry_delay(attempt, response))
@@ -105,6 +112,18 @@ def _post(
             raise OpenAIError("OpenAI request failed", status_code=status_code)
 
     raise OpenAIError("OpenAI request failed", kind="transient")
+
+
+def _is_out_of_credit(response: httpx.Response) -> bool:
+    """OpenAI's 429 for an exhausted balance or spending limit, as opposed to too many requests."""
+    try:
+        body: object = response.json()
+    except ValueError:
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return False
+    return "insufficient_quota" in (error.get("code"), error.get("type"))
 
 
 def _retry_delay(attempt: int, response: httpx.Response | None) -> float:
