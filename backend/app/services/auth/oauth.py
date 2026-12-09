@@ -1,5 +1,7 @@
 import hashlib
+import logging
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
@@ -10,6 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.models.oauth_state import OAuthState
+from app.integrations.google.client import GOOGLE_API_MAX_ATTEMPTS, _retry_delay
+
+logger = logging.getLogger(__name__)
 
 OAUTH_AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -30,12 +35,25 @@ def google_redirect_uri(settings: Settings) -> str:
 
 
 class OAuthExchangeError(Exception):
-    """Raised when Google rejects an OAuth request or response."""
+    """Raised when Google rejects an OAuth request or response.
+
+    status_code is set when Google answered; it is None for a network failure.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        self.status_code = status_code
+        super().__init__(message)
+
+    @property
+    def transient(self) -> bool:
+        """True when retrying later may work; False when Google rejected the grant itself."""
+        return self.status_code is None or self.status_code == 429 or self.status_code >= 500
 
 
 class GoogleOAuthClient:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None) -> None:
         self.settings = settings
+        self.transport = transport
 
     def exchange_code(self, code: str) -> dict[str, object]:
         return self._post_token(
@@ -88,16 +106,47 @@ class GoogleOAuthClient:
             "client_secret": self.settings.oauth_client_secret,
             **data,
         }
+        response = self._post_with_retries(request_data, failure_message)
         try:
-            with httpx.Client(timeout=10.0) as client:
-                response = client.post(GOOGLE_TOKEN_URL, data=request_data)
-                response.raise_for_status()
-                token_data = response.json()
-        except (httpx.HTTPError, ValueError) as error:
-            raise OAuthExchangeError(failure_message) from error
+            token_data = response.json()
+        except ValueError as error:
+            raise OAuthExchangeError(failure_message, status_code=response.status_code) from error
         if not isinstance(token_data, dict) or not isinstance(token_data.get("access_token"), str):
             raise OAuthExchangeError("Google returned an invalid token response")
         return token_data
+
+    def _post_with_retries(self, data: dict[str, str], failure_message: str) -> httpx.Response:
+        """POST to the token endpoint, retrying network errors, 429 and 5xx with backoff."""
+        with httpx.Client(timeout=10.0, transport=self.transport) as client:
+            for attempt in range(GOOGLE_API_MAX_ATTEMPTS):
+                is_last_attempt = attempt == GOOGLE_API_MAX_ATTEMPTS - 1
+                try:
+                    response = client.post(GOOGLE_TOKEN_URL, data=data)
+                except httpx.RequestError as error:
+                    # Never log the request: it carries the client secret and tokens.
+                    logger.warning(
+                        "Google token request network error %s (attempt %d/%d)",
+                        type(error).__name__,
+                        attempt + 1,
+                        GOOGLE_API_MAX_ATTEMPTS,
+                    )
+                    if is_last_attempt:
+                        raise OAuthExchangeError(failure_message) from error
+                    time.sleep(_retry_delay(attempt, None))
+                    continue
+                if response.status_code < 400:
+                    return response
+                logger.warning(
+                    "Google token request -> %d (attempt %d/%d)",
+                    response.status_code,
+                    attempt + 1,
+                    GOOGLE_API_MAX_ATTEMPTS,
+                )
+                rejected = OAuthExchangeError(failure_message, status_code=response.status_code)
+                if not rejected.transient or is_last_attempt:
+                    raise rejected
+                time.sleep(_retry_delay(attempt, response))
+        raise OAuthExchangeError(failure_message)
 
 
 def create_oauth_authorization_url(

@@ -762,6 +762,31 @@ def test_startup_recovery_fails_runs_left_running_by_a_previous_process() -> Non
     assert session.commits == 1
 
 
+def test_sync_says_google_is_unavailable_instead_of_asking_to_reconnect(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def outage(*_args: object) -> object:
+        raise GoogleApiError(
+            "Google access-token refresh is temporarily unavailable", kind="transient"
+        )
+
+    processed: list[str] = []
+    connection, run, _state = _incremental_setup(monkeypatch, (), processed)
+    monkeypatch.setattr(full_sync, "list_selected_folders", outage)
+
+    result = run_initial_sync(
+        cast(Session, FakeSession([])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+    )
+
+    assert result.status == FAILED
+    assert result.error_message == full_sync.GOOGLE_UNAVAILABLE_MESSAGE
+    assert "Traceback" not in caplog.text
+
+
 @pytest.mark.parametrize("incremental", [False, True])
 def test_sync_asks_to_reconnect_when_google_access_has_lapsed(
     monkeypatch: pytest.MonkeyPatch, incremental: bool

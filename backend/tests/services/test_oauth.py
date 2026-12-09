@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import AnyHttpUrl
@@ -12,8 +13,10 @@ from app.core.config import Settings
 from app.db.models.oauth_state import OAuthState
 from app.db.session import get_session
 from app.main import create_app
+from app.services.auth import oauth
 from app.services.auth.oauth import (
     GoogleOAuthClient,
+    OAuthExchangeError,
     consume_oauth_state,
     create_oauth_authorization_url,
 )
@@ -157,3 +160,63 @@ def test_start_google_oauth_redirects_to_google(monkeypatch: pytest.MonkeyPatch)
     assert response.status_code == 307
     assert response.headers["location"].startswith("https://accounts.google.com/o/oauth2/v2/auth?")
     assert session.commits == 1
+
+
+def _token_client(
+    monkeypatch: pytest.MonkeyPatch, replies: list[httpx.Response | Exception]
+) -> tuple[GoogleOAuthClient, list[httpx.Request]]:
+    """A client whose token endpoint answers with `replies` in order; sleeps are skipped."""
+    monkeypatch.setattr(oauth.time, "sleep", lambda _seconds: None)
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    settings = Settings(oauth_client_id="client-id", oauth_client_secret="client-secret")
+    return GoogleOAuthClient(settings, httpx.MockTransport(handle)), requests
+
+
+def test_token_refresh_retries_a_google_outage_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, requests = _token_client(
+        monkeypatch,
+        [
+            httpx.ConnectError("connection reset"),
+            httpx.Response(503),
+            httpx.Response(200, json={"access_token": "new-access", "expires_in": 3600}),
+        ],
+    )
+
+    assert client.refresh_access_token("refresh-token")["access_token"] == "new-access"
+    assert len(requests) == 3
+
+
+def test_token_refresh_does_not_retry_a_revoked_grant(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, requests = _token_client(
+        monkeypatch, [httpx.Response(400, json={"error": "invalid_grant"})]
+    )
+
+    with pytest.raises(OAuthExchangeError) as raised:
+        client.refresh_access_token("refresh-token")
+
+    assert len(requests) == 1
+    assert (raised.value.status_code, raised.value.transient) == (400, False)
+
+
+def test_token_refresh_gives_up_after_bounded_retries_without_logging_secrets(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    client, requests = _token_client(monkeypatch, [httpx.Response(429)] * 3)
+
+    with pytest.raises(OAuthExchangeError) as raised:
+        client.refresh_access_token("refresh-token")
+
+    assert len(requests) == 3
+    assert (raised.value.status_code, raised.value.transient) == (429, True)
+    assert "Google token request -> 429 (attempt 3/3)" in caplog.text
+    assert "refresh-token" not in caplog.text and "client-secret" not in caplog.text

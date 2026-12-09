@@ -583,6 +583,9 @@ def _process_documents(
 
 
 RECONNECT_MESSAGE: Final = "Google access expired. Reconnect Google in Settings, then sync again."
+GOOGLE_UNAVAILABLE_MESSAGE: Final = (
+    "Google is temporarily unavailable. Sync again in a few minutes."
+)
 
 
 def _fail(session: Session, run: SyncRun) -> SyncRun:
@@ -595,6 +598,10 @@ def _fail(session: Session, run: SyncRun) -> SyncRun:
         # Expected when Google access lapses; the user can fix it, so no traceback.
         logger.warning("Sync run %s stopped: Google access needs reconnecting", run.id)
         run.error_message = RECONNECT_MESSAGE
+    elif isinstance(error, GoogleApiError) and error.kind in {"transient", "rate_limit"}:
+        # Google was down or busy after our retries; nothing to fix, so no traceback.
+        logger.warning("Sync run %s stopped: Google is unavailable (%s)", run.id, error.kind)
+        run.error_message = GOOGLE_UNAVAILABLE_MESSAGE
     else:
         logger.exception("Sync run %s failed", run.id)
         run.error_message = "The synchronization run could not be completed"

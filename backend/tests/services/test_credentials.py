@@ -11,6 +11,7 @@ from app.cli import rotate_token_key
 from app.core.config import Settings, get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.user import User
+from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import (
     CredentialEncryptionError,
     GoogleCredentialError,
@@ -178,7 +179,7 @@ def test_refresh_failure_is_wrapped_without_committing(monkeypatch: pytest.Monke
     )
     monkeypatch.setattr(
         "app.services.auth.credentials.GoogleOAuthClient.refresh_access_token",
-        lambda *_args: (_ for _ in ()).throw(OAuthExchangeError("revoked")),
+        lambda *_args: (_ for _ in ()).throw(OAuthExchangeError("revoked", status_code=400)),
     )
 
     with pytest.raises(GoogleCredentialError, match="refresh failed"):
@@ -283,3 +284,27 @@ def test_rotate_command_reports_failure_without_secrets(monkeypatch: pytest.Monk
     get_settings.cache_clear()
     assert rotate_token_key.main(lambda: cast(Session, session), stdout, stderr) == 0
     assert "Re-encrypted 2 stored tokens" in stdout.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("status_code", "kind"), [(None, "transient"), (503, "transient"), (429, "rate_limit")]
+)
+def test_refresh_reports_a_google_outage_without_asking_to_reconnect(
+    monkeypatch: pytest.MonkeyPatch, status_code: int | None, kind: str
+) -> None:
+    settings = Settings(token_encryption_key=Fernet.generate_key().decode())
+    session = FakeSession([])
+    connection = _stored(settings)
+    monkeypatch.setattr(
+        "app.services.auth.credentials.GoogleOAuthClient.refresh_access_token",
+        lambda *_args: (_ for _ in ()).throw(
+            OAuthExchangeError("Google access-token refresh failed", status_code=status_code)
+        ),
+    )
+
+    with pytest.raises(GoogleApiError) as raised:
+        refresh_google_access_token(cast(Session, session), settings, connection)
+
+    assert raised.value.kind == kind
+    assert not isinstance(raised.value, GoogleCredentialError)
+    assert session.commits == 0

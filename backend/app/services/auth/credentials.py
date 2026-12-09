@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.user import User
+from app.integrations.google.client import GoogleApiError
 from app.services.auth.oauth import GoogleOAuthClient, OAuthExchangeError
 
 
@@ -165,6 +166,13 @@ def refresh_google_access_token(
         token_data = GoogleOAuthClient(settings).refresh_access_token(refresh_token)
     except OAuthExchangeError as error:
         session.rollback()
+        if error.transient:
+            # Google is down or busy, not refusing us: retry later, don't ask to reconnect.
+            raise GoogleApiError(
+                "Google access-token refresh is temporarily unavailable",
+                kind="rate_limit" if error.status_code == 429 else "transient",
+                status_code=error.status_code,
+            ) from error
         raise GoogleCredentialError("Google access-token refresh failed") from error
     try:
         _update_connection_tokens(connection, settings, token_data)
