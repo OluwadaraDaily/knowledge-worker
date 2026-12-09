@@ -25,7 +25,7 @@ help:
 		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)' \
 		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])' \
 		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans' \
-		'eval-report           Save run scores as CSV (DATASET=my-docs [OUTPUT=backend/evals/reports/<DATASET>.csv])'
+		'eval-report           Save run scores as CSV and Markdown in backend/evals/reports (DATASET=my-docs [OUTPUT=<file>.csv|.md])'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -90,6 +90,7 @@ generate-eval-questions:
 eval-report:
 	@test -n "$(DATASET)" || { echo 'Usage: make eval-report DATASET=<question set name> [OUTPUT=<file>.csv]'; exit 2; }
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.report_evaluations $(DATASET) --output $(or $(OUTPUT),$(BACKEND_DIR)/evals/reports/$(DATASET).csv)
+	$(if $(OUTPUT),,PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.report_evaluations $(DATASET) --output $(BACKEND_DIR)/evals/reports/$(DATASET).md)
 
 run-evaluation:
 	@test -n "$(DATASET)" -a -n "$(STRATEGY)" || { echo 'Usage: make run-evaluation DATASET=backend/evals/<file>.jsonl STRATEGY=vector|keyword|hybrid [PLAN=<name>] [TOP_K=10]'; exit 2; }

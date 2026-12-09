@@ -1,4 +1,4 @@
-"""Export the saved evaluation runs of one question set as a shareable CSV."""
+"""Export the saved evaluation runs of one question set as a shareable CSV or Markdown file."""
 
 import argparse
 import sys
@@ -18,14 +18,19 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli.report_evaluations")
     parser.add_argument("dataset", help="question set name, e.g. my-docs")
-    parser.add_argument("--output", type=Path, help="write here instead of printing")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="write here instead of printing; a .md file gets a Markdown table",
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as exit_:
         return int(exit_.code or 0)
 
     runs = list_runs(evals_dir or get_settings().evals_dir)
-    report = build_report(args.dataset, runs)
+    markdown = args.output is not None and args.output.suffix == ".md"
+    report = build_report(args.dataset, runs, markdown)
     if report is None:
         stderr.write(f"No saved runs for {args.dataset}. Run an evaluation first.\n")
         return 1

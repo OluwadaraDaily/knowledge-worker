@@ -1,4 +1,4 @@
-"""Export a shareable CSV of the newest saved run of each setup for one question set."""
+"""Export a shareable CSV or Markdown table of the newest saved run of each setup."""
 
 import csv
 import io
@@ -24,8 +24,10 @@ COLUMNS = (
 )
 
 
-def build_report(dataset_name: str, runs: Sequence[tuple[str, RunRecord]]) -> str | None:
-    """CSV rows for the newest version of the question set, best MRR first; None without runs.
+def build_report(
+    dataset_name: str, runs: Sequence[tuple[str, RunRecord]], markdown: bool = False
+) -> str | None:
+    """Rows for the newest version of the question set, best MRR first; None without runs.
 
     Only plan names, settings, scores and counts are written; question text, keywords,
     question ids and Doc ids stay out so the file can be shared.
@@ -40,9 +42,7 @@ def build_report(dataset_name: str, runs: Sequence[tuple[str, RunRecord]]) -> st
         if record.dataset.sha256 == version:
             latest.setdefault((record.processing_plan.id, record.strategy, record.top_k), record)
 
-    output = io.StringIO()
-    writer = csv.writer(output, lineterminator="\n")
-    writer.writerow(COLUMNS)
+    rows: list[list[object]] = []
     for record in sorted(latest.values(), key=lambda record: record.metrics.mrr, reverse=True):
         plan, metrics = record.processing_plan, record.metrics
         chunking = plan.chunking_name or plan.name.split("--")[0]
@@ -53,7 +53,7 @@ def build_report(dataset_name: str, runs: Sequence[tuple[str, RunRecord]]) -> st
             else f"{plan.embedding_model} {plan.embedding_dimensions}"
         )
         hits = [metrics.hit_at.get(k) for k in ("1", "3", "5", "10")]
-        writer.writerow(
+        rows.append(
             [
                 f"{chunking} · {embedding} · {record.strategy} · top {record.top_k}",
                 chunking,
@@ -68,4 +68,28 @@ def build_report(dataset_name: str, runs: Sequence[tuple[str, RunRecord]]) -> st
                 record.started_at.date().isoformat(),
             ]
         )
+    if markdown:
+        return _markdown(dataset_name, version, rows)
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(COLUMNS)
+    writer.writerows(rows)
     return output.getvalue()
+
+
+def _markdown(dataset_name: str, version: str, rows: list[list[object]]) -> str:
+    def line(cells: Sequence[object]) -> str:
+        return "| " + " | ".join(str(cell).replace("|", "\\|") for cell in cells) + " |"
+
+    return "\n".join(
+        [
+            f"# Evaluation report: {dataset_name}",
+            "",
+            f"Question set version `{version[:12]}`, newest run of each setup, best MRR first.",
+            "",
+            line(COLUMNS),
+            line(["---"] * len(COLUMNS)),
+            *(line(row) for row in rows),
+            "",
+        ]
+    )

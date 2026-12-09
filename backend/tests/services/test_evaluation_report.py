@@ -119,3 +119,20 @@ def test_command_reports_missing_runs_and_unwritable_output(tmp_path: Path) -> N
     )
     assert exit_code == 1
     assert stderr.getvalue().startswith("Could not write the report:")
+
+
+def test_markdown_report_has_the_same_rows_as_a_table(tmp_path: Path) -> None:
+    _save(tmp_path, "20261204T100000Z-my-docs-heading-aware-800-vector", _run(mrr=0.88))
+    _save(tmp_path, "20261204T110000Z-my-docs-fixed-1000-100-hybrid", _run(plan="a|b", mrr=0.5))
+    output = tmp_path / "my-docs.md"
+
+    assert report_evaluations.main(["my-docs", "--output", str(output)], tmp_path) == 0
+
+    lines = output.read_text().splitlines()
+    assert lines[0] == "# Evaluation report: my-docs"
+    table = [line for line in lines if line.startswith("|")]
+    assert table[0].startswith("| setup | chunking |")
+    assert len(table) == 4  # header, separator, two setups
+    assert "| heading-aware-800 |" in table[2]
+    assert "a\\|b" in table[3]  # a pipe in a name cannot break the columns
+    assert PRIVATE_QUESTION_ID not in output.read_text()
