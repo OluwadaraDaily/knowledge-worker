@@ -5,7 +5,7 @@ PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend build db-up migrate \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
-	run-evaluation index-baseline-plans eval-report
+	run-evaluation index-baseline-plans eval-report rotate-token-key
 
 help:
 	@printf '%s\n' \
@@ -25,7 +25,8 @@ help:
 		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)' \
 		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])' \
 		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans' \
-		'eval-report           Save run scores as CSV and Markdown in backend/evals/reports (DATASET=my-docs [OUTPUT=<file>.csv|.md])'
+		'eval-report           Save run scores as CSV and Markdown in backend/evals/reports (DATASET=my-docs [OUTPUT=<file>.csv|.md])' \
+		'rotate-token-key      Re-encrypt stored Google tokens with the first TOKEN_ENCRYPTION_KEY'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -78,6 +79,9 @@ migrate:
 
 seed-processing-plan:
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.seed_processing_plan
+
+rotate-token-key:
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.rotate_token_key
 
 check-eval-dataset:
 	@test -n "$(DATASET)" || { echo 'Usage: make check-eval-dataset DATASET=backend/evals/<file>.jsonl'; exit 2; }

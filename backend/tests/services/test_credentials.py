@@ -1,3 +1,4 @@
+import io
 from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID, uuid4
@@ -6,7 +7,8 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.cli import rotate_token_key
+from app.core.config import Settings, get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.user import User
 from app.services.auth.credentials import (
@@ -17,6 +19,7 @@ from app.services.auth.credentials import (
     get_valid_google_access_token,
     persist_google_credentials,
     refresh_google_access_token,
+    rotate_credentials,
 )
 from app.services.auth.oauth import OAuthExchangeError
 
@@ -181,3 +184,102 @@ def test_refresh_failure_is_wrapped_without_committing(monkeypatch: pytest.Monke
     with pytest.raises(GoogleCredentialError, match="refresh failed"):
         refresh_google_access_token(cast(Session, session), settings, connection)
     assert session.commits == 0
+
+
+class RotationSession:
+    def __init__(self, connections: list[GoogleConnection]) -> None:
+        self.connections = connections
+        self.commits = 0
+        self.rollbacks = 0
+
+    def scalars(self, statement: object) -> "RotationSession":
+        del statement
+        return self
+
+    def all(self) -> list[GoogleConnection]:
+        return self.connections
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+    def __enter__(self) -> "RotationSession":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        pass
+
+
+def _stored(settings: Settings, refresh: bool = True) -> GoogleConnection:
+    return GoogleConnection(
+        user_id=UUID(int=0),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=[],
+        access_token_encrypted=encrypt_credential("access-token", settings),
+        refresh_token_encrypted=encrypt_credential("refresh-token", settings) if refresh else None,
+    )
+
+
+def test_rotation_moves_tokens_to_the_new_key_so_the_old_key_can_be_dropped() -> None:
+    old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    connections = [_stored(Settings(token_encryption_key=old_key)) for _ in range(2)]
+    connections.append(_stored(Settings(token_encryption_key=old_key), refresh=False))
+    both = Settings(token_encryption_key=f"{new_key}, {old_key}")
+    # During the rotation window, old tokens still decrypt.
+    assert decrypt_credential(connections[0].refresh_token_encrypted or "", both) == "refresh-token"
+    session = RotationSession(connections)
+
+    assert rotate_credentials(cast(Session, session), both) == 5
+
+    new_only = Settings(token_encryption_key=new_key)
+    for connection in connections:
+        assert decrypt_credential(connection.access_token_encrypted or "", new_only) == (
+            "access-token"
+        )
+    assert decrypt_credential(connections[0].refresh_token_encrypted or "", new_only) == (
+        "refresh-token"
+    )
+    assert connections[2].refresh_token_encrypted is None
+    assert session.commits == 1
+
+
+def test_rotation_changes_nothing_when_the_old_key_was_dropped_too_early() -> None:
+    old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    readable = _stored(Settings(token_encryption_key=new_key))
+    unreadable = _stored(Settings(token_encryption_key=old_key))
+    session = RotationSession([readable, unreadable])
+
+    with pytest.raises(CredentialEncryptionError, match="any configured key"):
+        rotate_credentials(cast(Session, session), Settings(token_encryption_key=new_key))
+
+    assert (session.commits, session.rollbacks) == (0, 1)
+
+
+def test_a_malformed_key_in_the_list_is_rejected() -> None:
+    good = Fernet.generate_key().decode()
+    with pytest.raises(CredentialEncryptionError, match="invalid"):
+        encrypt_credential("access-token", Settings(token_encryption_key=f"{good},not-a-key"))
+
+
+def test_rotate_command_reports_failure_without_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", new_key)
+    get_settings.cache_clear()
+    session = RotationSession([_stored(Settings(token_encryption_key=old_key))])
+
+    stdout, stderr = io.StringIO(), io.StringIO()
+
+    exit_code = rotate_token_key.main(lambda: cast(Session, session), stdout, stderr)
+
+    error = stderr.getvalue()
+    assert exit_code == 1
+    assert error.startswith("Nothing was changed:")
+    assert new_key not in error and old_key not in error
+
+    monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", f"{new_key},{old_key}")
+    get_settings.cache_clear()
+    assert rotate_token_key.main(lambda: cast(Session, session), stdout, stderr) == 0
+    assert "Re-encrypted 2 stored tokens" in stdout.getvalue()

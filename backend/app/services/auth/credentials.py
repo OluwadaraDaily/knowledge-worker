@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,11 +22,13 @@ class GoogleCredentialError(ValueError):
 TOKEN_REFRESH_LEEWAY = timedelta(minutes=1)
 
 
-def _fernet(settings: Settings) -> Fernet:
-    if not settings.token_encryption_key:
+def _fernet(settings: Settings) -> MultiFernet:
+    """Encrypt with the first key; decrypt with any, so an old key keeps working mid-rotation."""
+    keys = [key.strip() for key in (settings.token_encryption_key or "").split(",")]
+    if not any(keys):
         raise CredentialEncryptionError("Token encryption key is not configured")
     try:
-        return Fernet(settings.token_encryption_key.encode())
+        return MultiFernet([Fernet(key.encode()) for key in keys])
     except (ValueError, TypeError) as error:
         raise CredentialEncryptionError("Token encryption key is invalid") from error
 
@@ -40,6 +42,26 @@ def decrypt_credential(value: str, settings: Settings) -> str:
         return _fernet(settings).decrypt(value.encode()).decode()
     except InvalidToken as error:
         raise CredentialEncryptionError("Encrypted credential cannot be decrypted") from error
+
+
+def rotate_credentials(session: Session, settings: Settings) -> int:
+    """Re-encrypt every stored token with the first key; all or nothing. Returns tokens done."""
+    fernet = _fernet(settings)
+    rotated = 0
+    try:
+        for connection in session.scalars(select(GoogleConnection)).all():
+            for field in ("access_token_encrypted", "refresh_token_encrypted"):
+                value = getattr(connection, field)
+                if value:
+                    setattr(connection, field, fernet.rotate(value.encode()).decode())
+                    rotated += 1
+    except InvalidToken as error:
+        session.rollback()
+        raise CredentialEncryptionError(
+            "A stored credential cannot be decrypted with any configured key"
+        ) from error
+    session.commit()
+    return rotated
 
 
 def _google_user_info(access_token: str, settings: Settings) -> dict[str, Any]:
