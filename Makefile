@@ -5,7 +5,7 @@ PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend build db-up migrate \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
-	run-evaluation index-baseline-plans
+	run-evaluation index-baseline-plans eval-report
 
 help:
 	@printf '%s\n' \
@@ -24,7 +24,8 @@ help:
 		'check-eval-dataset    Check an evaluation dataset (DATASET=backend/evals/<file>.jsonl)' \
 		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)' \
 		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])' \
-		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans'
+		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans' \
+		'eval-report           Export saved run scores as CSV (DATASET=my-docs [OUTPUT=<file>.csv])'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -85,6 +86,10 @@ check-eval-dataset:
 generate-eval-questions:
 	@test -n "$(OUTPUT)" || { echo 'Usage: make generate-eval-questions OUTPUT=backend/evals/<new>.jsonl [COUNT=30]'; exit 2; }
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.generate_eval_questions $(OUTPUT) $(COUNT)
+
+eval-report:
+	@test -n "$(DATASET)" || { echo 'Usage: make eval-report DATASET=<question set name> [OUTPUT=<file>.csv]'; exit 2; }
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.report_evaluations $(DATASET) $(if $(OUTPUT),--output $(OUTPUT))
 
 run-evaluation:
 	@test -n "$(DATASET)" -a -n "$(STRATEGY)" || { echo 'Usage: make run-evaluation DATASET=backend/evals/<file>.jsonl STRATEGY=vector|keyword|hybrid [PLAN=<name>] [TOP_K=10]'; exit 2; }
