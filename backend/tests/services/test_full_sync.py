@@ -268,10 +268,13 @@ def test_document_ingestion_failure_logs_which_document_and_why(
         lambda *_args: DocumentIngestionResult("doc-2", "failed", "rate_limit"),
     )
 
-    result = _sync_one(_file("doc-2"), FakeSession([]))
+    drive_file = replace(_file("doc-2"), name="Salary review 2026")
+
+    result = _sync_one(drive_file, FakeSession([]))
 
     assert result == full_sync.DocumentSyncResult("failed", stage="ingestion", reason="rate_limit")
-    assert "Document doc-2 ('doc-2') failed ingestion: rate_limit" in caplog.text
+    assert "Document doc-2 failed ingestion: rate_limit" in caplog.text
+    assert "Salary review" not in caplog.text  # titles are private
 
 
 def test_document_indexing_crash_logs_traceback_and_rolls_back(
@@ -292,14 +295,15 @@ def test_document_indexing_crash_logs_traceback_and_rolls_back(
 
     monkeypatch.setattr(full_sync, "create_document_chunk_set", explode)
 
-    result = _sync_one(_file("doc-3"), session)
+    result = _sync_one(replace(_file("doc-3"), name="Salary review 2026"), session)
 
     # Unknown errors get a generic code; their text stays in the log only.
     assert result == full_sync.DocumentSyncResult(
         "failed", ingested=True, stage="indexing", reason="unexpected"
     )
     assert session.rollbacks == 1
-    assert "Document doc-3 ('doc-3') failed indexing" in caplog.text
+    assert "Document doc-3 failed indexing" in caplog.text
+    assert "Salary review" not in caplog.text  # titles are private
     assert "embedding service exploded" in caplog.text
 
 

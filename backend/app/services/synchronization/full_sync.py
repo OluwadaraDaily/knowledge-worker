@@ -272,12 +272,8 @@ def _sync_document(
             ),
         )
         if ingestion.status == "failed":
-            logger.warning(
-                "Document %s (%r) failed ingestion: %s",
-                drive_file.id,
-                drive_file.name,
-                ingestion.error_kind,
-            )
+            # Log the Drive id, never the title: Doc titles are private metadata.
+            logger.warning("Document %s failed ingestion: %s", drive_file.id, ingestion.error_kind)
             return DocumentSyncResult(
                 "failed", stage="ingestion", reason=ingestion.error_kind or "unexpected"
             )
@@ -317,7 +313,7 @@ def _sync_document(
                 stage,
             )
         else:
-            logger.exception("Document %s (%r) failed %s", drive_file.id, drive_file.name, stage)
+            logger.exception("Document %s failed %s", drive_file.id, stage)
         return DocumentSyncResult(
             "failed", ingested=ingested, stage=stage, reason=_failure_reason(error)
         )
