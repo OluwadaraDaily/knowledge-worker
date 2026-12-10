@@ -39,6 +39,8 @@ def test_grounded_answer_maps_citations_to_structured_sources() -> None:
     provider = Provider(
         json.dumps(
             {
+                # The model's self-check comes first; it must never reach the user.
+                "check": "Source 1 states the finding.",
                 "answer": "The study found an improvement.",
                 "citations": [
                     {
@@ -62,6 +64,9 @@ def test_grounded_answer_maps_citations_to_structured_sources() -> None:
     assert provider.messages is not None
     assert "Research" in provider.messages[1].content
     assert source.content in provider.messages[1].content
+    assert "Source 1 states" not in result.answer
+    # Titles identify sources; they must not be accepted as evidence on their own.
+    assert "never pick a document by its title" in provider.messages[0].content
 
 
 def test_grounded_answer_maps_multiple_citations_and_deduplicates_sources() -> None:
