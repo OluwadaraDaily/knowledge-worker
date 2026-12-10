@@ -2,14 +2,14 @@
 
 The evaluations measure how often search finds the right Doc for questions about your own documents. Use them to compare chunking setups and search strategies before changing the defaults. They score retrieval only, not the wording of answers.
 
-Question sets, runs and reports are gitignored, because questions are written from private Docs. Only [`backend/evals/sample.jsonl`](../backend/evals/sample.jsonl) is committed, as a format example.
+Question sets, runs and reports are gitignored, because questions are written from private Docs. Only [`backend/evals/sample.jsonl`](../backend/evals/sample.jsonl) is committed, as a format example. It goes with the made-up Docs in [`docs/examples`](examples/README.md).
 
 ## 1. Create a question set
 
 A question set is a JSONL file in `backend/evals/`, with one question per line:
 
 ```text
-{"id": "founding-year", "question": "When was the company founded?", "reference_answer": "The company was founded in 2015.", "category": "direct_fact", "sources": [{"google_file_id": "<Drive file id>", "keywords": ["2015", "founded"]}]}
+{"id": "founding", "question": "When was Larkspur Coffee Roasters founded, and by whom?", "reference_answer": "It was founded in 2015 by Amara Osei and Tom Reyes.", "category": "direct_fact", "sources": [{"google_file_id": "<Drive file id>", "keywords": ["founded in 2015", "Amara Osei"]}]}
 ```
 
 A result counts as relevant when it comes from a listed Doc and one chunk contains all of that Doc's keywords. Keep `id` stable: runs refer to it.

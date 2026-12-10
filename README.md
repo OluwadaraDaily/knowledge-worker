@@ -32,7 +32,7 @@ Google Drive/Docs ──(read-only OAuth)──▶ FastAPI backend ──▶ Pos
 
 See [docs/architecture.md](docs/architecture.md) for the data model, the sync flow and how answers are produced.
 
-How-to guides: [syncing](docs/sync.md), [database migrations](docs/migrations.md) and [retrieval evaluations](docs/evaluations.md).
+How-to guides: [syncing](docs/sync.md), [database migrations](docs/migrations.md) and [retrieval evaluations](docs/evaluations.md). To try it without your own documents, use the [made-up sample Docs](docs/examples/README.md).
 
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy, Alembic.
 - **Frontend:** React, Vite, Tailwind CSS.

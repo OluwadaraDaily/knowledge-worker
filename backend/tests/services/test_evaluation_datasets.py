@@ -129,3 +129,20 @@ def test_rejects_an_empty_missing_or_non_utf8_file(tmp_path: Path) -> None:
     binary.write_bytes(b"\xff\xfe")
     with pytest.raises(EvaluationDatasetError, match="not UTF-8"):
         load_evaluation_dataset(binary)
+
+
+def test_sample_questions_match_the_sample_docs() -> None:
+    # Each placeholder id names a file in docs/examples/sample-docs; keep the two in sync.
+    sample_docs = Path(__file__).parents[3] / "docs" / "examples" / "sample-docs"
+    files = {
+        "COMPANY_HISTORY": "01-company-history.md",
+        "REFUND_POLICY": "02-refund-policy.md",
+        "Q3_PLANNING": "03-q3-2026-planning.md",
+        "BARISTA_ONBOARDING": "04-barista-onboarding.md",
+    }
+    for question in load_evaluation_dataset(SAMPLE).questions:
+        for source in question.sources:
+            key = source.google_file_id.removeprefix("REPLACE_WITH_").removesuffix("_DOC_ID")
+            text = (sample_docs / files[key]).read_text(encoding="utf-8")
+            missing = [keyword for keyword in source.keywords if keyword not in text]
+            assert not missing, f"{question.id}: {missing} not in {files[key]}"
