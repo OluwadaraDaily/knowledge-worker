@@ -150,7 +150,7 @@ make test          # backend (pytest, uses the test database) + frontend (vitest
 make build         # production frontend build
 ```
 
-Husky runs the same checks as CI before every push, plus a secret scan and a check for leftover debug prints. Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+Husky runs the same checks as CI before every push, plus a secret scan and a check for leftover debug prints. Commits follow [Conventional Commits](https://www.conventionalcommits.org/). See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 The API is served at <http://127.0.0.1:8000/api/v1/>, with interactive documentation at <http://127.0.0.1:8000/docs>.
 
