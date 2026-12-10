@@ -3,7 +3,7 @@ FRONTEND_DIR := frontend
 PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
-	typecheck format format-check test test-backend test-frontend build db-up migrate \
+	typecheck format format-check test test-backend test-frontend build db-up migrate migrate-test \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
 	run-evaluation index-baseline-plans eval-report rotate-token-key
 
@@ -20,6 +20,7 @@ help:
 		'build          Build the frontend for production' \
 		'db-up          Start local services from Docker Compose' \
 		'migrate        Apply database migrations' \
+		'migrate-test   Apply database migrations to the test database (TEST_DATABASE_URL)' \
 		'seed-processing-plan  Create and activate the default processing plan' \
 		'check-eval-dataset    Check an evaluation dataset (DATASET=backend/evals/<file>.jsonl)' \
 		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)' \
@@ -80,6 +81,11 @@ migrate:
 		exit 1; \
 	fi
 	$(PYTHON_BIN)/alembic -c $(BACKEND_DIR)/alembic.ini upgrade head
+
+# The URL comes from settings (.env) and is passed in the environment, never printed.
+migrate-test:
+	@DATABASE_URL="$$(PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -c 'from app.db.session import get_test_database_url; print(get_test_database_url())')" \
+		$(PYTHON_BIN)/alembic -c $(BACKEND_DIR)/alembic.ini upgrade head
 
 seed-processing-plan:
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.seed_processing_plan
