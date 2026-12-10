@@ -30,6 +30,8 @@ Google Drive/Docs ──(read-only OAuth)──▶ FastAPI backend ──▶ Pos
                          React frontend ────┘ (http://127.0.0.1:5173)
 ```
 
+See [docs/architecture.md](docs/architecture.md) for the data model, the sync flow and how answers are produced.
+
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy, Alembic.
 - **Frontend:** React, Vite, Tailwind CSS.
 - **Search:** pgvector similarity search combined with PostgreSQL full-text search (Reciprocal Rank Fusion).
