@@ -46,7 +46,7 @@ class GoogleDriveFilePage:
 class GoogleDriveChange:
     """One entry of the Drive change feed.
 
-    `file` is None when the file was removed, trashed, or is not an owned, unshared Doc.
+    `file` is None when the file was removed, trashed, or is not an owned Doc.
     """
 
     file_id: str

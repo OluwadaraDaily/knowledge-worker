@@ -16,7 +16,7 @@ GOOGLE_DRIVE_START_PAGE_TOKEN_URL = "https://www.googleapis.com/drive/v3/changes
 GOOGLE_DRIVE_CHANGES_URL = "https://www.googleapis.com/drive/v3/changes"
 GOOGLE_DRIVE_CHANGE_FIELDS = (
     "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,"
-    "parents,ownedByMe,trashed,shared,createdTime,modifiedTime,version,webViewLink))"
+    "parents,ownedByMe,trashed,createdTime,modifiedTime,version,webViewLink))"
 )
 GOOGLE_DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 GOOGLE_DRIVE_FOLDER_QUERY = f"mimeType = '{GOOGLE_DRIVE_FOLDER_MIME_TYPE}' and trashed = false"
@@ -31,7 +31,7 @@ GOOGLE_DRIVE_OTHER_FILES_QUERY = (
 )
 GOOGLE_DRIVE_DOCUMENT_FIELDS = (
     "nextPageToken,files(id,name,mimeType,parents,ownedByMe,trashed,"
-    "shared,createdTime,modifiedTime,version,webViewLink)"
+    "createdTime,modifiedTime,version,webViewLink)"
 )
 
 
@@ -249,16 +249,15 @@ def _parse_document_page(payload: object) -> GoogleDriveFilePage:
 
 
 def _parse_document_file(raw_file: dict[str, object]) -> GoogleDriveFile | None:
-    """Parse one Doc's metadata; None when it is not owned, is shared, or is trashed."""
+    """Parse one Doc's metadata; None when it is not owned or is trashed.
+
+    Owned Docs are included even when shared with others (see decision-log, 2026-12-10).
+    """
     file_id = raw_file.get("id")
     name = raw_file.get("name")
     if not isinstance(file_id, str) or not isinstance(name, str):
         raise GoogleApiError("Google Drive returned invalid document metadata", kind="malformed")
-    if (
-        raw_file.get("ownedByMe") is not True
-        or raw_file.get("shared", False) is True
-        or raw_file.get("trashed", False) is not False
-    ):
+    if raw_file.get("ownedByMe") is not True or raw_file.get("trashed", False) is not False:
         return None
     raw_parents = raw_file.get("parents", [])
     if not isinstance(raw_parents, list) or not all(

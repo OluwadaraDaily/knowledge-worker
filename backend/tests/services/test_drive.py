@@ -270,7 +270,7 @@ def test_drive_folder_listing_excludes_unowned_and_trashed_folders(
     assert [folder.id for folder in page.folders] == ["owned-folder"]
 
 
-def test_drive_document_listing_returns_metadata_and_excludes_unowned_docs(
+def test_drive_document_listing_keeps_owned_shared_docs_and_excludes_unowned_docs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_client = FakeClient(
@@ -346,6 +346,16 @@ def test_drive_document_listing_returns_metadata_and_excludes_unowned_docs(
                 modified_at=datetime.fromisoformat("2026-08-28T11:00:00+00:00"),
                 web_url="https://docs.google.com/document/d/doc-1/edit",
                 version="42",
+            ),
+            # Owned Docs stay in scope even when shared with someone.
+            GoogleDriveFile(
+                id="shared-owned-doc",
+                name="Shared with someone",
+                mime_type="application/vnd.google-apps.document",
+                parents=(),
+                created_at=None,
+                modified_at=None,
+                web_url=None,
             ),
         ),
         next_page_token="next-page",
