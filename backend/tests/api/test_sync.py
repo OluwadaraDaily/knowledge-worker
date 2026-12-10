@@ -54,6 +54,7 @@ def _run(user_id: UUID) -> SyncRun:
         documents_skipped=0,
         documents_deleted=0,
         documents_failed=0,
+        files_unsupported=0,
         started_at=datetime.now(UTC),
         completed_at=datetime.now(UTC),
     )

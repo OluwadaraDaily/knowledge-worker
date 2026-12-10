@@ -14,6 +14,7 @@ from app.integrations.google.drive import (
     GOOGLE_DRIVE_FILES_URL,
     GOOGLE_DRIVE_FOLDER_FIELDS,
     GOOGLE_DRIVE_FOLDER_QUERY,
+    GOOGLE_DRIVE_OTHER_FILES_QUERY,
     GOOGLE_DRIVE_START_PAGE_TOKEN_URL,
     GoogleDriveClient,
 )
@@ -518,4 +519,33 @@ def test_drive_client_rejects_a_malformed_change_feed(
     with pytest.raises(GoogleApiError) as error:
         GoogleDriveClient().list_changes("access-token", "bookmark")
 
+    assert error.value.kind == "malformed"
+
+
+def test_drive_lists_parents_of_owned_files_that_are_not_docs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = FakeClient(
+        FakeResponse(200, {"nextPageToken": "p2", "files": [{"parents": ["f1"]}, {}]})
+    )
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    parents, next_page_token = GoogleDriveClient().list_other_file_parents("access-token")
+
+    assert parents == (("f1",), ())
+    assert next_page_token == "p2"
+    assert fake_client.params is not None
+    assert fake_client.params["q"] == GOOGLE_DRIVE_OTHER_FILES_QUERY
+    assert "'me' in owners" in GOOGLE_DRIVE_OTHER_FILES_QUERY
+    assert "!= 'application/vnd.google-apps.document'" in GOOGLE_DRIVE_OTHER_FILES_QUERY
+
+
+def test_drive_rejects_malformed_parents_of_other_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = FakeClient(FakeResponse(200, {"files": [{"parents": "f1"}]}))
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    with pytest.raises(GoogleApiError, match="invalid file metadata") as error:
+        GoogleDriveClient().list_other_file_parents("access-token")
     assert error.value.kind == "malformed"

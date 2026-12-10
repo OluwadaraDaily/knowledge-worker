@@ -77,6 +77,7 @@ class SyncRunResponse(BaseModel):
     documents_skipped: int
     documents_deleted: int
     documents_failed: int
+    files_unsupported: int
     started_at: datetime | None
     completed_at: datetime | None
     error_message: str | None

@@ -73,6 +73,7 @@ class FakeSession:
 def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests off the real Drive token call; token tests override this."""
     monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
+    monkeypatch.setattr(full_sync, "count_unsupported_files", lambda *_args: 0)
 
 
 class FakeProvider:
@@ -220,6 +221,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
         ),
     )
     monkeypatch.setattr(full_sync, "create_document_chunk_set", lambda *_args: (None, ()))
+    monkeypatch.setattr(full_sync, "count_unsupported_files", lambda *_args: 3)
 
     result = run_initial_sync(
         cast(Session, session),
@@ -229,6 +231,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
     )
 
     assert result.status == PARTIALLY_FAILED
+    assert result.files_unsupported == 3
     assert result.documents_discovered == 2
     assert result.documents_ingested == 1
     assert result.documents_indexed == 1
@@ -333,6 +336,12 @@ def test_initial_sync_completes_empty_baseline_without_processing_plan(
         lambda *_args: GoogleDriveDocumentsResult((), complete=True),
     )
 
+    def count_fails(*_args: object) -> int:
+        raise GoogleApiError("Google Drive is unavailable", kind="transient")
+
+    # Counting skipped files is informational; its failure must not fail the sync.
+    monkeypatch.setattr(full_sync, "count_unsupported_files", count_fails)
+
     result = run_initial_sync(
         cast(Session, session),
         Settings(),
@@ -341,6 +350,7 @@ def test_initial_sync_completes_empty_baseline_without_processing_plan(
     )
 
     assert result.status == COMPLETED
+    assert result.files_unsupported == 0
     assert result.documents_discovered == 0
     assert result.documents_failed == 0
     assert session.rollbacks == 0

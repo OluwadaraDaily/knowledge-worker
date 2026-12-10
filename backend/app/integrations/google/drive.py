@@ -24,6 +24,11 @@ GOOGLE_DRIVE_FOLDER_FIELDS = "nextPageToken,files(id,name,mimeType,parents,owned
 GOOGLE_DRIVE_MAX_PAGE_SIZE = 1000
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 GOOGLE_DRIVE_DOCUMENT_QUERY = f"mimeType = '{GOOGLE_DOC_MIME_TYPE}' and trashed = false"
+# Owned files sync skips (Word files, PDFs, Sheets...); only their parents are needed to count them.
+GOOGLE_DRIVE_OTHER_FILES_QUERY = (
+    f"mimeType != '{GOOGLE_DOC_MIME_TYPE}' and mimeType != '{GOOGLE_DRIVE_FOLDER_MIME_TYPE}'"
+    " and trashed = false and 'me' in owners"
+)
 GOOGLE_DRIVE_DOCUMENT_FIELDS = (
     "nextPageToken,files(id,name,mimeType,parents,ownedByMe,trashed,"
     "shared,createdTime,modifiedTime,version,webViewLink)"
@@ -113,6 +118,38 @@ class GoogleDriveClient:
         return _parse_document_page(
             self._api_client.get_json(access_token, GOOGLE_DRIVE_FILES_URL, params=params)
         )
+
+    def list_other_file_parents(
+        self, access_token: str, *, page_token: str | None = None
+    ) -> tuple[tuple[tuple[str, ...], ...], str | None]:
+        """One page of the parent folders of owned files that are not Docs or folders."""
+        params = {
+            "corpora": "user",
+            "fields": "nextPageToken,files(parents)",
+            "pageSize": str(GOOGLE_DRIVE_MAX_PAGE_SIZE),
+            "q": GOOGLE_DRIVE_OTHER_FILES_QUERY,
+            "spaces": "drive",
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        payload = self._api_client.get_json(access_token, GOOGLE_DRIVE_FILES_URL, params=params)
+        raw_files = payload.get("files") if isinstance(payload, dict) else None
+        next_page_token = payload.get("nextPageToken") if isinstance(payload, dict) else None
+        if not isinstance(raw_files, list) or not (
+            next_page_token is None or isinstance(next_page_token, str)
+        ):
+            raise GoogleApiError("Google Drive returned an invalid file response", kind="malformed")
+        parents: list[tuple[str, ...]] = []
+        for raw_file in raw_files:
+            raw_parents = raw_file.get("parents", []) if isinstance(raw_file, dict) else None
+            if not isinstance(raw_parents, list) or not all(
+                isinstance(parent, str) for parent in raw_parents
+            ):
+                raise GoogleApiError(
+                    "Google Drive returned invalid file metadata", kind="malformed"
+                )
+            parents.append(tuple(raw_parents))
+        return tuple(parents), next_page_token or None
 
 
 def _parse_folder_page(payload: object) -> GoogleDriveFolderPage:

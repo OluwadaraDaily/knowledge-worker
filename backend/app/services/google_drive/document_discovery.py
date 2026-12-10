@@ -6,6 +6,7 @@ from app.integrations.google.interfaces import GoogleDriveFile
 from app.services.google_drive.google_connections import (
     GoogleDriveDocumentsResult,
     list_all_google_drive_folders,
+    list_all_other_file_parents,
     list_google_drive_documents_with_status,
 )
 
@@ -16,7 +17,15 @@ def is_in_selected_folders(
     folder_parents: dict[str, tuple[str, ...]],
 ) -> bool:
     """True when any ancestor folder of the document is selected."""
-    pending = list(document.parents)
+    return has_selected_ancestor(document.parents, selected_folder_ids, folder_parents)
+
+
+def has_selected_ancestor(
+    parents: tuple[str, ...],
+    selected_folder_ids: set[str],
+    folder_parents: dict[str, tuple[str, ...]],
+) -> bool:
+    pending = list(parents)
     visited: set[str] = set()
     while pending:
         folder_id = pending.pop()
@@ -57,4 +66,24 @@ def discover_selected_google_docs(
         ),
         complete=discovery_result.complete,
         warning=discovery_result.warning,
+    )
+
+
+def count_unsupported_files(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    selected_folder_ids: set[str],
+) -> int:
+    """Count owned files in the selected folders that sync skips because they are not Docs."""
+    if not selected_folder_ids:
+        return 0
+    # shortcut: lists folders again although discovery just did; pass them in if this gets slow.
+    folder_parents = {
+        folder.id: folder.parents
+        for folder in list_all_google_drive_folders(session, settings, connection)
+    }
+    return sum(
+        has_selected_ancestor(parents, selected_folder_ids, folder_parents)
+        for parents in list_all_other_file_parents(session, settings, connection)
     )

@@ -19,6 +19,8 @@ export type SyncRun = {
   documents_indexed: number
   documents_skipped: number
   documents_failed: number
+  // Files in the selected folders that are not Google Docs, so not synced.
+  files_unsupported?: number
   started_at: string | null
   completed_at: string | null
   error_message: string | null

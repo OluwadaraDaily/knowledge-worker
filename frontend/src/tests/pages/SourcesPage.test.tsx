@@ -63,9 +63,27 @@ describe('SourcesPage', () => {
     expect(await screen.findByText('Last synced 1 minute ago')).toBeVisible()
     expect(screen.getByText('Writing')).toBeVisible()
     expect(screen.getByText('Indexed').nextSibling).toHaveTextContent('3')
+    expect(screen.queryByText(/skipped because/)).not.toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: 'Change folders' }),
     ).toHaveAttribute('href', '/sources/folders')
+  })
+
+  it('says how many files were skipped for not being Google Docs', async () => {
+    stubApi({
+      ...folders(),
+      'GET /drive/sync/runs/latest': [
+        { status: 200, body: run({ files_unsupported: 2 }) },
+      ],
+    })
+    renderSources()
+
+    expect(
+      await screen.findByText(
+        /2 files were skipped because they are not Google Docs/,
+      ),
+    ).toBeVisible()
+    expect(screen.getByText(/File → Save as Google Docs/)).toBeVisible()
   })
 
   it('lists failed documents with a plain-language reason', async () => {

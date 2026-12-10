@@ -30,6 +30,7 @@ from app.services.document_processing.document_processing import create_document
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.processing_plans import get_active_processing_plan
 from app.services.google_drive.document_discovery import (
+    count_unsupported_files,
     discover_selected_google_docs,
     is_in_selected_folders,
 )
@@ -146,6 +147,7 @@ def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
         documents_skipped=0,
         documents_deleted=0,
         documents_failed=0,
+        files_unsupported=0,
     )
     session.add(run)
     session.commit()
@@ -407,7 +409,7 @@ def run_initial_sync(
             selected_folder_ids,
         )
         run.documents_discovered = len(discovery.files)
-        session.commit()
+        _count_unsupported(session, settings, connection, run, selected_folder_ids)
         logger.info(
             "Discovered %d documents in %d selected folders (complete=%s)",
             len(discovery.files),
@@ -527,7 +529,7 @@ def run_incremental_sync(
             ],
         )
         run.documents_discovered = len(files)
-        session.commit()
+        _count_unsupported(session, settings, connection, run, selected_folder_ids)
         logger.info(
             "Change feed listed %d files; %d are Docs in selected folders",
             len(latest),
@@ -552,6 +554,24 @@ def run_incremental_sync(
         return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
     except Exception:
         return _fail(session, run)
+
+
+def _count_unsupported(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    run: SyncRun,
+    selected_folder_ids: set[str],
+) -> None:
+    """Record how many skipped non-Doc files are in the folders; never fails the sync."""
+    run.files_unsupported = 0
+    try:
+        run.files_unsupported = count_unsupported_files(
+            session, settings, connection, selected_folder_ids
+        )
+    except GoogleApiError as error:
+        logger.warning("Could not count files that are not Docs (kind=%s)", error.kind)
+    session.commit()
 
 
 def _process_documents(

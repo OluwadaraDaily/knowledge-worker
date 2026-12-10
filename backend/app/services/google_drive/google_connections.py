@@ -206,6 +206,34 @@ def list_all_google_drive_documents(
         page_token = page.next_page_token
 
 
+def list_all_other_file_parents(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+) -> tuple[tuple[str, ...], ...]:
+    """Parents of every owned file that is not a Doc or folder, across all pages."""
+    client = GoogleDriveClient()
+    parents: list[tuple[str, ...]] = []
+    page_token: str | None = None
+    seen_page_tokens: set[str] = set()
+    while True:
+        page, next_page_token = _run_with_google_access_token(
+            session,
+            settings,
+            connection,
+            partial(client.list_other_file_parents, page_token=page_token),
+        )
+        parents.extend(page)
+        if next_page_token is None:
+            return tuple(parents)
+        if next_page_token in seen_page_tokens:
+            raise GoogleApiError(
+                "Google Drive returned a non-advancing file page token", kind="malformed"
+            )
+        seen_page_tokens.add(next_page_token)
+        page_token = next_page_token
+
+
 def list_google_drive_documents_with_status(
     session: Session,
     settings: Settings,

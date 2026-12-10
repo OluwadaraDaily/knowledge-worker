@@ -18,6 +18,7 @@ class SyncRun(Base):
         CheckConstraint("documents_skipped >= 0", name="ck_sync_runs_skipped_nonnegative"),
         CheckConstraint("documents_deleted >= 0", name="ck_sync_runs_deleted_nonnegative"),
         CheckConstraint("documents_failed >= 0", name="ck_sync_runs_failed_nonnegative"),
+        CheckConstraint("files_unsupported >= 0", name="ck_sync_runs_unsupported_nonnegative"),
     )
 
     id: Mapped[UUID] = uuid_primary_key()
@@ -40,6 +41,10 @@ class SyncRun(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     documents_failed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # Files in the selected folders that are not Google Docs (Word files, PDFs...), so not synced.
+    files_unsupported: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
     started_at: Mapped[datetime | None] = timestamp_column()

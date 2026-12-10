@@ -192,3 +192,33 @@ def test_discover_selected_docs_follows_nested_folder_scope(
     )
 
     assert [document.id for document in discovered.files] == ["in-scope"]
+
+
+def test_count_unsupported_files_counts_only_files_under_selected_folders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # root > selected > nested, and an unselected sibling folder.
+    folders = (
+        GoogleDriveFolder(id="selected", name="Selected", parents=("root",)),
+        GoogleDriveFolder(id="nested", name="Nested", parents=("selected",)),
+        GoogleDriveFolder(id="other", name="Other", parents=("root",)),
+    )
+    monkeypatch.setattr(
+        document_discovery_module, "list_all_google_drive_folders", lambda *_args: folders
+    )
+    monkeypatch.setattr(
+        document_discovery_module,
+        "list_all_other_file_parents",
+        lambda *_args: (("selected",), ("nested",), ("other",), ("root",), ()),
+    )
+    connection = cast(GoogleConnection, object())
+
+    count = document_discovery_module.count_unsupported_files(
+        cast(Session, object()), Settings(), connection, {"selected"}
+    )
+    no_folders = document_discovery_module.count_unsupported_files(
+        cast(Session, object()), Settings(), connection, set()
+    )
+
+    assert count == 2
+    assert no_folders == 0

@@ -109,6 +109,16 @@ export function SyncPanel({
         </dl>
       )}
 
+      {run && !active && (run.files_unsupported ?? 0) > 0 && (
+        <p className="m-0 mt-3 text-sm text-muted">
+          {run.files_unsupported === 1
+            ? '1 file was skipped because it is not a Google Doc'
+            : `${run.files_unsupported} files were skipped because they are not Google Docs`}{' '}
+          (for example Word files or PDFs). To include a Word file, open it in
+          Google Docs and choose File → Save as Google Docs, then sync again.
+        </p>
+      )}
+
       {run && !active && (run.failures?.length ?? 0) > 0 && (
         <FailedDocuments failures={run.failures ?? []} />
       )}
