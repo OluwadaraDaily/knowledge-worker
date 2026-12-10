@@ -82,6 +82,23 @@ describe('SetupPage', () => {
     )
   })
 
+  it('explains a cancelled reconnect and keeps the existing connection', async () => {
+    stubApi({
+      ...connected,
+      'GET /drive/folders/selected': {
+        status: 200,
+        body: [{ id: 'f1', name: 'Writing' }],
+      },
+      'GET /drive/sync/runs/latest': { status: 200, body: run('completed') },
+    })
+    await renderAt('/setup?google=denied')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your existing connection was not changed.',
+    )
+    expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+  })
+
   it('moves from choosing folders to indexing to done', async () => {
     let savedFolders: unknown[] = []
     stubApi({

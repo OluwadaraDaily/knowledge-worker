@@ -147,14 +147,6 @@ export function SetupPage() {
           Knowledge Worker reads the Google Docs in folders you choose, with
           read-only access. Nothing is changed in your Drive.
         </StepHeading>
-        {googleDenied && (
-          <p
-            role="alert"
-            className="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
-          >
-            Google sign-in was cancelled. Connect again when you&apos;re ready.
-          </p>
-        )}
         <div>
           <a href={GOOGLE_START_URL} className={primaryButton}>
             Connect Google
@@ -270,6 +262,16 @@ export function SetupPage() {
               onSelect={() => setEditingFolders(true)}
             />
           </nav>
+        )}
+        {googleDenied && !loading && !connection.isError && (
+          <p
+            role="alert"
+            className="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
+          >
+            {connected
+              ? 'Google sign-in was cancelled. Your existing connection was not changed.'
+              : 'Google sign-in was cancelled. Connect again when you\u2019re ready.'}
+          </p>
         )}
         {body}
       </main>
