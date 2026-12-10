@@ -32,6 +32,8 @@ Google Drive/Docs ──(read-only OAuth)──▶ FastAPI backend ──▶ Pos
 
 See [docs/architecture.md](docs/architecture.md) for the data model, the sync flow and how answers are produced.
 
+How-to guides: [syncing](docs/sync.md), [database migrations](docs/migrations.md) and [retrieval evaluations](docs/evaluations.md).
+
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy, Alembic.
 - **Frontend:** React, Vite, Tailwind CSS.
 - **Search:** pgvector similarity search combined with PostgreSQL full-text search (Reciprocal Rank Fusion).
@@ -71,10 +73,11 @@ You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node.js 20.19+ with n
    make db-up
    ```
 
-5. Create the tables:
+5. Create the tables in the dev and test databases:
 
    ```bash
    make migrate
+   make migrate-test
    ```
 
 6. Create the default chunking and embedding plan:
