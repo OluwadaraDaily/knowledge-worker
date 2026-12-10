@@ -38,7 +38,7 @@ def test_get_api_info(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json() == {
         "name": "Private Knowledge Worker API",
-        "version": "0.1.0",
+        "version": "1.0.0",
     }
 
 

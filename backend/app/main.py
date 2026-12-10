@@ -67,7 +67,7 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_file)
     application = FastAPI(
         title="Private Knowledge Worker API",
-        version="0.1.0",
+        version="1.0.0",
         lifespan=lifespan,
     )
     application.add_middleware(

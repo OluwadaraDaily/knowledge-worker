@@ -34,5 +34,5 @@ async def get_health() -> HealthStatus:
 async def get_api_info() -> ApiInfo:
     return ApiInfo(
         name="Private Knowledge Worker API",
-        version="0.1.0",
+        version="1.0.0",
     )
