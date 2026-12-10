@@ -167,3 +167,7 @@ The API is served at <http://127.0.0.1:8000/api/v1/>, with interactive documenta
 | "Sync paused because too many requests were sent"   | Google or OpenAI rate limit. Sync again in a few minutes; it continues where it stopped.                                                                                      |
 | "The OpenAI account has no remaining credit"        | Add credit or raise the spending limit in your OpenAI account.                                                                                                                |
 | Ask says "Embedding provider is not configured"     | `OPENAI_API_KEY` is missing or still `change-me`. Set it and restart the backend.                                                                                             |
+
+## License
+
+[MIT](LICENSE)
