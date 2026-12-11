@@ -75,7 +75,7 @@ class GoogleDriveFolderLister(Protocol):
         access_token: str,
         *,
         page_token: str | None = None,
-        page_size: int = 100,
+        page_size: int = 1000,
     ) -> GoogleDriveFolderPage:
         """Return one page of owned, non-trashed folders."""
 
@@ -88,7 +88,7 @@ class GoogleDriveFileLister(Protocol):
         access_token: str,
         *,
         page_token: str | None = None,
-        page_size: int = 100,
+        page_size: int = 1000,
     ) -> GoogleDriveFilePage:
         """Return one page of owned Google Docs metadata."""
 

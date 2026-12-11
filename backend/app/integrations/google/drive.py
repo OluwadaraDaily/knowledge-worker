@@ -66,7 +66,7 @@ class GoogleDriveClient:
                 "fields": GOOGLE_DRIVE_CHANGE_FIELDS,
                 "includeRemoved": "true",
                 "spaces": "drive",
-                "pageSize": "100",
+                "pageSize": str(GOOGLE_DRIVE_MAX_PAGE_SIZE),
             },
         )
         return _parse_change_page(payload)
@@ -76,7 +76,7 @@ class GoogleDriveClient:
         access_token: str,
         *,
         page_token: str | None = None,
-        page_size: int = 100,
+        page_size: int = 1000,
     ) -> GoogleDriveFolderPage:
         if not 1 <= page_size <= GOOGLE_DRIVE_MAX_PAGE_SIZE:
             raise ValueError("page_size must be between 1 and 1000")
@@ -100,7 +100,7 @@ class GoogleDriveClient:
         access_token: str,
         *,
         page_token: str | None = None,
-        page_size: int = 100,
+        page_size: int = 1000,
     ) -> GoogleDriveFilePage:
         if not 1 <= page_size <= GOOGLE_DRIVE_MAX_PAGE_SIZE:
             raise ValueError("page_size must be between 1 and 1000")

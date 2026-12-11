@@ -402,14 +402,12 @@ def run_initial_sync(
         selected_folder_ids = {
             folder.google_folder_id for folder in selected_folders if folder.enabled
         }
+        folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
         discovery = discover_selected_google_docs(
-            session,
-            settings,
-            connection,
-            selected_folder_ids,
+            session, settings, connection, selected_folder_ids, folder_parents
         )
         run.documents_discovered = len(discovery.files)
-        _count_unsupported(session, settings, connection, run, selected_folder_ids)
+        _count_unsupported(session, settings, connection, run, selected_folder_ids, folder_parents)
         logger.info(
             "Discovered %d documents in %d selected folders (complete=%s)",
             len(discovery.files),
@@ -502,18 +500,12 @@ def run_incremental_sync(
         # The feed can list one file several times; the last entry is its current state.
         latest = {change.file_id: change.file for change in changes}
         candidates = [file for file in latest.values() if file is not None]
-        if candidates and selected_folder_ids:
-            folder_parents = {
-                folder.id: folder.parents
-                for folder in list_all_google_drive_folders(session, settings, connection)
-            }
-            files = [
-                file
-                for file in candidates
-                if is_in_selected_folders(file, selected_folder_ids, folder_parents)
-            ]
-        else:
-            files = []
+        folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
+        files = [
+            file
+            for file in candidates
+            if is_in_selected_folders(file, selected_folder_ids, folder_parents)
+        ]
         in_scope_ids = {file.id for file in files}
         # Leaves the index: Docs that were binned, deleted, or are no longer owned
         # (file is None) and Docs moved outside the selected folders. Ids of files that
@@ -529,7 +521,7 @@ def run_incremental_sync(
             ],
         )
         run.documents_discovered = len(files)
-        _count_unsupported(session, settings, connection, run, selected_folder_ids)
+        _count_unsupported(session, settings, connection, run, selected_folder_ids, folder_parents)
         logger.info(
             "Change feed listed %d files; %d are Docs in selected folders",
             len(latest),
@@ -556,18 +548,34 @@ def run_incremental_sync(
         return _fail(session, run)
 
 
+def _folder_parents(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    selected_folder_ids: set[str],
+) -> dict[str, tuple[str, ...]]:
+    """List Drive folders once per sync; discovery, scope checks and the count share it."""
+    if not selected_folder_ids:
+        return {}
+    return {
+        folder.id: folder.parents
+        for folder in list_all_google_drive_folders(session, settings, connection)
+    }
+
+
 def _count_unsupported(
     session: Session,
     settings: Settings,
     connection: GoogleConnection,
     run: SyncRun,
     selected_folder_ids: set[str],
+    folder_parents: dict[str, tuple[str, ...]],
 ) -> None:
     """Record how many skipped non-Doc files are in the folders; never fails the sync."""
     run.files_unsupported = 0
     try:
         run.files_unsupported = count_unsupported_files(
-            session, settings, connection, selected_folder_ids
+            session, settings, connection, selected_folder_ids, folder_parents
         )
     except GoogleApiError as error:
         logger.warning("Could not count files that are not Docs (kind=%s)", error.kind)

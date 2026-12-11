@@ -181,7 +181,7 @@ def _folder_node_response(node: GoogleFolderNode) -> GoogleFolderTreeResponse:
 def get_google_drive_folder_tree(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    page_size: int = Query(default=100, ge=1, le=1000),
+    page_size: int = Query(default=1000, ge=1, le=1000),
 ) -> list[GoogleFolderTreeResponse]:
     folder_tree = list_google_folder_hierarchy(
         session,

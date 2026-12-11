@@ -80,7 +80,7 @@ def list_google_folder_hierarchy(
     settings: Settings,
     connection: GoogleConnection,
     *,
-    page_size: int = 100,
+    page_size: int = 1000,
     drive_client: GoogleDriveFolderLister | None = None,
 ) -> tuple[GoogleFolderNode, ...]:
     """Fetch all owned folders and return their parent/child hierarchy."""

@@ -74,6 +74,7 @@ def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests off the real Drive token call; token tests override this."""
     monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
     monkeypatch.setattr(full_sync, "count_unsupported_files", lambda *_args: 0)
+    monkeypatch.setattr(full_sync, "list_all_google_drive_folders", lambda *_args: ())
 
 
 class FakeProvider:
@@ -354,6 +355,57 @@ def test_initial_sync_completes_empty_baseline_without_processing_plan(
     assert result.documents_discovered == 0
     assert result.documents_failed == 0
     assert session.rollbacks == 0
+
+
+def test_initial_sync_lists_folders_once_for_discovery_and_the_skipped_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection()
+    session = FakeSession([])
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+    listings: list[object] = []
+    received: list[object] = []
+
+    def list_folders(*_args: object) -> tuple[GoogleDriveFolder, ...]:
+        listings.append(None)
+        return (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),)
+
+    def discover(*args: object) -> GoogleDriveDocumentsResult:
+        received.append(args[-1])
+        return GoogleDriveDocumentsResult((), complete=True)
+
+    def count(*args: object) -> int:
+        received.append(args[-1])
+        return 0
+
+    monkeypatch.setattr(full_sync, "create_sync_run", lambda _session, _user_id: run)
+    monkeypatch.setattr(
+        full_sync,
+        "list_selected_folders",
+        lambda *_args: [IndexedFolder(google_folder_id="folder", name="Folder", enabled=True)],
+    )
+    monkeypatch.setattr(full_sync, "list_all_google_drive_folders", list_folders)
+    monkeypatch.setattr(full_sync, "discover_selected_google_docs", discover)
+    monkeypatch.setattr(full_sync, "count_unsupported_files", count)
+
+    result = run_initial_sync(
+        cast(Session, session), Settings(), connection, cast(EmbeddingProvider, FakeProvider())
+    )
+
+    assert result.status == COMPLETED
+    assert len(listings) == 1
+    assert received == [{"sub": ("folder",)}, {"sub": ("folder",)}]
 
 
 def test_initial_sync_updates_metadata_of_a_moved_document_without_reindexing(

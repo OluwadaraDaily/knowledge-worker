@@ -137,7 +137,7 @@ def list_all_google_drive_folders(
     settings: Settings,
     connection: GoogleConnection,
     *,
-    page_size: int = 100,
+    page_size: int = 1000,
     drive_client: GoogleDriveFolderLister | None = None,
 ) -> tuple[GoogleDriveFolder, ...]:
     """Fetch every folder page while keeping pagination out of the API route."""
@@ -175,7 +175,7 @@ def list_all_google_drive_documents(
     settings: Settings,
     connection: GoogleConnection,
     *,
-    page_size: int = 100,
+    page_size: int = 1000,
     drive_client: GoogleDriveFileLister | None = None,
 ) -> tuple[GoogleDriveFile, ...]:
     """Fetch every page of owned Google Docs metadata."""
@@ -239,7 +239,7 @@ def list_google_drive_documents_with_status(
     settings: Settings,
     connection: GoogleConnection,
     *,
-    page_size: int = 100,
+    page_size: int = 1000,
     drive_client: GoogleDriveFileLister | None = None,
 ) -> GoogleDriveDocumentsResult:
     """Return discovered Docs and explicitly report failures after a partial result."""

@@ -150,14 +150,6 @@ def test_discover_selected_docs_follows_nested_folder_scope(
     )
     monkeypatch.setattr(
         document_discovery_module,
-        "list_all_google_drive_folders",
-        lambda *_args: (
-            GoogleDriveFolder(id="root", name="Root", parents=()),
-            GoogleDriveFolder(id="nested", name="Nested", parents=("root",)),
-        ),
-    )
-    monkeypatch.setattr(
-        document_discovery_module,
         "list_google_drive_documents_with_status",
         lambda *_args: GoogleDriveDocumentsResult(
             files=(
@@ -189,6 +181,7 @@ def test_discover_selected_docs_follows_nested_folder_scope(
         Settings(),
         connection,
         {"root"},
+        {"root": (), "nested": ("root",)},
     )
 
     assert [document.id for document in discovered.files] == ["in-scope"]
@@ -198,14 +191,11 @@ def test_count_unsupported_files_counts_only_files_under_selected_folders(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # root > selected > nested, and an unselected sibling folder.
-    folders = (
-        GoogleDriveFolder(id="selected", name="Selected", parents=("root",)),
-        GoogleDriveFolder(id="nested", name="Nested", parents=("selected",)),
-        GoogleDriveFolder(id="other", name="Other", parents=("root",)),
-    )
-    monkeypatch.setattr(
-        document_discovery_module, "list_all_google_drive_folders", lambda *_args: folders
-    )
+    folder_parents: dict[str, tuple[str, ...]] = {
+        "selected": ("root",),
+        "nested": ("selected",),
+        "other": ("root",),
+    }
     monkeypatch.setattr(
         document_discovery_module,
         "list_all_other_file_parents",
@@ -214,10 +204,10 @@ def test_count_unsupported_files_counts_only_files_under_selected_folders(
     connection = cast(GoogleConnection, object())
 
     count = document_discovery_module.count_unsupported_files(
-        cast(Session, object()), Settings(), connection, {"selected"}
+        cast(Session, object()), Settings(), connection, {"selected"}, folder_parents
     )
     no_folders = document_discovery_module.count_unsupported_files(
-        cast(Session, object()), Settings(), connection, set()
+        cast(Session, object()), Settings(), connection, set(), folder_parents
     )
 
     assert count == 2
