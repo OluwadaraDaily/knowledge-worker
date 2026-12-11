@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 
@@ -18,7 +19,6 @@ from app.integrations.google.interfaces import (
     GoogleDriveChangeTokenReader,
     GoogleDriveFile,
     GoogleDriveFileLister,
-    GoogleDriveFilePage,
     GoogleDriveFolder,
     GoogleDriveFolderLister,
     GoogleDriveVerifier,
@@ -33,6 +33,8 @@ class GoogleDriveDocumentsResult:
     files: tuple[GoogleDriveFile, ...]
     complete: bool
     warning: str | None = None
+    # Owned files in the listed folders that are not Docs; sync skips them.
+    other_files: int = 0
 
 
 def _run_with_google_access_token[ResultT](
@@ -170,113 +172,107 @@ def list_all_google_drive_folders(
         page_token = next_page_token
 
 
-def list_all_google_drive_documents(
-    session: Session,
-    settings: Settings,
-    connection: GoogleConnection,
-    *,
-    page_size: int = 1000,
-    drive_client: GoogleDriveFileLister | None = None,
-) -> tuple[GoogleDriveFile, ...]:
-    """Fetch every page of owned Google Docs metadata."""
-    client = drive_client if drive_client is not None else GoogleDriveClient()
-    files: list[GoogleDriveFile] = []
-    seen_file_ids: set[str] = set()
-    page_token: str | None = None
-    seen_page_tokens: set[str] = set()
-    while True:
-        page: GoogleDriveFilePage = _run_with_google_access_token(
-            session,
-            settings,
-            connection,
-            partial(client.list_documents, page_token=page_token, page_size=page_size),
-        )
-        for file in page.files:
-            if file.id not in seen_file_ids:
-                seen_file_ids.add(file.id)
-                files.append(file)
-        if page.next_page_token is None:
-            return tuple(files)
-        if page.next_page_token in seen_page_tokens:
-            raise GoogleApiError(
-                "Google Drive returned a non-advancing document page token",
-                kind="malformed",
-            )
-        seen_page_tokens.add(page.next_page_token)
-        page_token = page.next_page_token
+# Folder ids per Drive query; keeps the query well under Google's length limit.
+FOLDER_QUERY_BATCH_SIZE = 50
 
 
-def list_all_other_file_parents(
-    session: Session,
-    settings: Settings,
-    connection: GoogleConnection,
-) -> tuple[tuple[str, ...], ...]:
-    """Parents of every owned file that is not a Doc or folder, across all pages."""
-    client = GoogleDriveClient()
-    parents: list[tuple[str, ...]] = []
+@dataclass(slots=True)
+class _BatchListing:
+    files: list[GoogleDriveFile]
+    other_files: int = 0
+    error: GoogleApiError | None = None
+
+
+def _list_batch(
+    client: GoogleDriveFileLister, access_token: str, folder_ids: Sequence[str], page_size: int
+) -> _BatchListing:
+    """Every page for one batch of folders; network only, so safe in a worker thread."""
+    listing = _BatchListing(files=[])
     page_token: str | None = None
     seen_page_tokens: set[str] = set()
-    while True:
-        page, next_page_token = _run_with_google_access_token(
-            session,
-            settings,
-            connection,
-            partial(client.list_other_file_parents, page_token=page_token),
-        )
-        parents.extend(page)
-        if next_page_token is None:
-            return tuple(parents)
-        if next_page_token in seen_page_tokens:
-            raise GoogleApiError(
-                "Google Drive returned a non-advancing file page token", kind="malformed"
+    try:
+        while True:
+            page = client.list_documents(
+                access_token, folder_ids, page_token=page_token, page_size=page_size
             )
-        seen_page_tokens.add(next_page_token)
-        page_token = next_page_token
+            listing.files.extend(page.files)
+            listing.other_files += page.other_files
+            if page.next_page_token is None:
+                return listing
+            if page.next_page_token in seen_page_tokens:
+                raise GoogleApiError(
+                    "Google Drive returned a non-advancing document page token", kind="malformed"
+                )
+            seen_page_tokens.add(page.next_page_token)
+            page_token = page.next_page_token
+    except GoogleApiError as error:
+        listing.error = error
+        return listing
 
 
 def list_google_drive_documents_with_status(
     session: Session,
     settings: Settings,
     connection: GoogleConnection,
+    folder_ids: Sequence[str],
     *,
     page_size: int = 1000,
     drive_client: GoogleDriveFileLister | None = None,
 ) -> GoogleDriveDocumentsResult:
-    """Return discovered Docs and explicitly report failures after a partial result."""
+    """List owned Docs directly inside the folders; report failures after a partial result.
+
+    Folder batches are listed at the same time. The token is read (and refreshed) on this
+    thread only, since a refresh writes to the database.
+    """
     client = drive_client if drive_client is not None else GoogleDriveClient()
+    batches = [
+        folder_ids[start : start + FOLDER_QUERY_BATCH_SIZE]
+        for start in range(0, len(folder_ids), FOLDER_QUERY_BATCH_SIZE)
+    ]
+
+    def list_all(access_token: str, pending: list[Sequence[str]]) -> list[_BatchListing]:
+        workers = max(1, min(len(pending), settings.sync_concurrency))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            return list(
+                executor.map(
+                    lambda batch: _list_batch(client, access_token, batch, page_size), pending
+                )
+            )
+
+    listings = list_all(get_valid_google_access_token(session, settings, connection), batches)
+    expired = [
+        index
+        for index, listing in enumerate(listings)
+        if listing.error is not None and listing.error.kind == "authentication"
+    ]
+    if expired:
+        # Same rule as single requests: refresh once, then retry only those batches.
+        retried = list_all(
+            refresh_google_access_token(session, settings, connection),
+            [batches[index] for index in expired],
+        )
+        for index, listing in zip(expired, retried, strict=True):
+            listings[index] = listing
+
     files: list[GoogleDriveFile] = []
     seen_file_ids: set[str] = set()
-    page_token: str | None = None
-    seen_page_tokens: set[str] = set()
-    try:
-        while True:
-            page: GoogleDriveFilePage = _run_with_google_access_token(
-                session,
-                settings,
-                connection,
-                partial(client.list_documents, page_token=page_token, page_size=page_size),
-            )
-            for file in page.files:
-                if file.id not in seen_file_ids:
-                    seen_file_ids.add(file.id)
-                    files.append(file)
-            if page.next_page_token is None:
-                return GoogleDriveDocumentsResult(tuple(files), complete=True)
-            if page.next_page_token in seen_page_tokens:
-                raise GoogleApiError(
-                    "Google Drive returned a non-advancing document page token",
-                    kind="malformed",
-                )
-            seen_page_tokens.add(page.next_page_token)
-            page_token = page.next_page_token
-    except GoogleApiError as error:
-        if not files or error.kind == "authentication":
-            raise
-        return GoogleDriveDocumentsResult(
-            tuple(files),
-            complete=False,
-            warning="Document discovery stopped before every page could be loaded",
-        )
+    for listing in listings:
+        for file in listing.files:
+            if file.id not in seen_file_ids:
+                seen_file_ids.add(file.id)
+                files.append(file)
+    other_files = sum(listing.other_files for listing in listings)
+    errors = [listing.error for listing in listings if listing.error is not None]
+    if not errors:
+        return GoogleDriveDocumentsResult(tuple(files), complete=True, other_files=other_files)
+    if not files or any(error.kind == "authentication" for error in errors):
+        raise errors[0]
+    return GoogleDriveDocumentsResult(
+        tuple(files),
+        complete=False,
+        warning="Document discovery stopped before every page could be loaded",
+        other_files=other_files,
+    )
 
 
 def disconnect_google_connection(session: Session, connection: GoogleConnection) -> None:

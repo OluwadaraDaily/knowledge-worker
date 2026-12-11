@@ -139,76 +139,52 @@ def test_validate_selected_folders_rejects_duplicate_and_ancestor_selections() -
             raise AssertionError("Expected invalid folder selection to fail")
 
 
-def test_discover_selected_docs_follows_nested_folder_scope(
+def test_discover_selected_docs_asks_drive_only_about_the_selected_folder_trees(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    user_id = uuid4()
     connection = GoogleConnection(
-        user_id=user_id,
-        google_account_id="account",
-        email="user@example.com",
+        user_id=uuid4(), google_account_id="account", email="user@example.com"
     )
-    monkeypatch.setattr(
-        document_discovery_module,
-        "list_google_drive_documents_with_status",
-        lambda *_args: GoogleDriveDocumentsResult(
-            files=(
+    asked: list[object] = []
+
+    def list_documents(*args: object) -> GoogleDriveDocumentsResult:
+        asked.append(args[-1])
+        return GoogleDriveDocumentsResult(
+            files=tuple(
                 GoogleDriveFile(
-                    id="in-scope",
-                    name="In scope",
+                    id=name.lower(),
+                    name=name,
                     mime_type="application/vnd.google-apps.document",
                     parents=("nested",),
                     created_at=None,
                     modified_at=None,
                     web_url=None,
-                ),
-                GoogleDriveFile(
-                    id="out-of-scope",
-                    name="Out of scope",
-                    mime_type="application/vnd.google-apps.document",
-                    parents=("other",),
-                    created_at=None,
-                    modified_at=None,
-                    web_url=None,
-                ),
+                )
+                for name in ("Zebra", "apple")
             ),
             complete=True,
-        ),
+            other_files=4,
+        )
+
+    monkeypatch.setattr(
+        document_discovery_module, "list_google_drive_documents_with_status", list_documents
     )
-
-    discovered = document_discovery_module.discover_selected_google_docs(
-        cast(Session, SelectionSession([])),
-        Settings(),
-        connection,
-        {"root"},
-        {"root": (), "nested": ("root",)},
-    )
-
-    assert [document.id for document in discovered.files] == ["in-scope"]
-
-
-def test_count_unsupported_files_counts_only_files_under_selected_folders(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
     # root > selected > nested, and an unselected sibling folder.
     folder_parents: dict[str, tuple[str, ...]] = {
+        "root": (),
         "selected": ("root",),
         "nested": ("selected",),
         "other": ("root",),
     }
-    monkeypatch.setattr(
-        document_discovery_module,
-        "list_all_other_file_parents",
-        lambda *_args: (("selected",), ("nested",), ("other",), ("root",), ()),
-    )
-    connection = cast(GoogleConnection, object())
 
-    count = document_discovery_module.count_unsupported_files(
-        cast(Session, object()), Settings(), connection, {"selected"}, folder_parents
+    discovered = document_discovery_module.discover_selected_google_docs(
+        cast(Session, SelectionSession([])), Settings(), connection, {"selected"}, folder_parents
     )
-    no_folders = document_discovery_module.count_unsupported_files(
-        cast(Session, object()), Settings(), connection, set(), folder_parents
+    nothing_selected = document_discovery_module.discover_selected_google_docs(
+        cast(Session, SelectionSession([])), Settings(), connection, set(), folder_parents
     )
 
-    assert count == 2
-    assert no_folders == 0
+    assert asked == [["nested", "selected"]]
+    assert [document.id for document in discovered.files] == ["apple", "zebra"]
+    assert discovered.other_files == 4
+    assert nothing_selected == GoogleDriveDocumentsResult((), complete=True)

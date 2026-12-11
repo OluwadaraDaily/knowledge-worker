@@ -46,12 +46,10 @@ def google_label(url: str, query: str) -> str:
         return "google: download Doc"
     if "/changes" in url:
         return "google: change feed"
-    if "!=" in query:
-        return "google: list non-Doc files"
+    if "in parents" in query:
+        return "google: list files in folders"
     if "folder" in query:
         return "google: list folders"
-    if "document" in query:
-        return "google: list Docs"
     return "google: other"
 
 

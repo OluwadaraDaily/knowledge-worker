@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -40,6 +41,8 @@ class GoogleDriveFilePage:
 
     files: tuple[GoogleDriveFile, ...]
     next_page_token: str | None
+    # Owned files on the page that are not Docs (Word files, PDFs...); sync skips them.
+    other_files: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,11 +89,12 @@ class GoogleDriveFileLister(Protocol):
     def list_documents(
         self,
         access_token: str,
+        folder_ids: Sequence[str],
         *,
         page_token: str | None = None,
         page_size: int = 1000,
     ) -> GoogleDriveFilePage:
-        """Return one page of owned Google Docs metadata."""
+        """Return one page of owned Docs directly inside the folders, and a count of other files."""
 
 
 class GoogleDriveChangeTokenReader(Protocol):

@@ -32,7 +32,6 @@ from app.services.document_processing.document_processing import create_document
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.processing_plans import get_active_processing_plan
 from app.services.google_drive.document_discovery import (
-    count_unsupported_files,
     discover_selected_google_docs,
     is_in_selected_folders,
 )
@@ -420,7 +419,7 @@ def run_initial_sync(
             session, settings, connection, selected_folder_ids, folder_parents
         )
         run.documents_discovered = len(discovery.files)
-        _count_unsupported(session, settings, connection, run, selected_folder_ids, folder_parents)
+        run.files_unsupported = discovery.other_files
         logger.info(
             "Discovered %d documents in %d selected folders (complete=%s)",
             len(discovery.files),
@@ -512,10 +511,11 @@ def run_incremental_sync(
         }
         # The feed can list one file several times; the last entry is its current state.
         latest = {change.file_id: change.file for change in changes}
+        # Only full syncs count skipped files (from the same listing as the Docs); an
+        # incremental sync keeps the last count instead of listing the folders again.
+        run.files_unsupported = _previous_unsupported_count(session, run)
         if not latest:
-            # Nothing changed in Drive, so neither did the folders or the skipped files:
-            # skip both listings and keep the last count.
-            run.files_unsupported = _previous_unsupported_count(session, run)
+            # Nothing changed in Drive, so the folder list cannot have changed either.
             return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
         candidates = [file for file in latest.values() if file is not None]
         folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
@@ -539,7 +539,6 @@ def run_incremental_sync(
             ],
         )
         run.documents_discovered = len(files)
-        _count_unsupported(session, settings, connection, run, selected_folder_ids, folder_parents)
         logger.info(
             "Change feed listed %d files; %d are Docs in selected folders",
             len(latest),
@@ -593,25 +592,6 @@ def _folder_parents(
         folder.id: folder.parents
         for folder in list_all_google_drive_folders(session, settings, connection)
     }
-
-
-def _count_unsupported(
-    session: Session,
-    settings: Settings,
-    connection: GoogleConnection,
-    run: SyncRun,
-    selected_folder_ids: set[str],
-    folder_parents: dict[str, tuple[str, ...]],
-) -> None:
-    """Record how many skipped non-Doc files are in the folders; never fails the sync."""
-    run.files_unsupported = 0
-    try:
-        run.files_unsupported = count_unsupported_files(
-            session, settings, connection, selected_folder_ids, folder_parents
-        )
-    except GoogleApiError as error:
-        logger.warning("Could not count files that are not Docs (kind=%s)", error.kind)
-    session.commit()
 
 
 def _process_documents(

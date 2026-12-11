@@ -75,7 +75,6 @@ class FakeSession:
 def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests off the real Drive token call; token tests override this."""
     monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
-    monkeypatch.setattr(full_sync, "count_unsupported_files", lambda *_args: 0)
     monkeypatch.setattr(full_sync, "list_all_google_drive_folders", lambda *_args: ())
     # Settings() reads the environment: process one by one unless a test opts in.
     monkeypatch.setenv("SYNC_CONCURRENCY", "1")
@@ -211,7 +210,7 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
     monkeypatch.setattr(
         full_sync,
         "discover_selected_google_docs",
-        lambda *_args: GoogleDriveDocumentsResult((first, second), complete=True),
+        lambda *_args: GoogleDriveDocumentsResult((first, second), complete=True, other_files=3),
     )
     monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
     monkeypatch.setattr(full_sync, "_chunker_for", lambda _config: object())
@@ -226,7 +225,6 @@ def test_initial_sync_tracks_document_progress_and_partial_failures(
         ),
     )
     monkeypatch.setattr(full_sync, "create_document_chunk_set", lambda *_args: (None, ()))
-    monkeypatch.setattr(full_sync, "count_unsupported_files", lambda *_args: 3)
 
     result = run_initial_sync(
         cast(Session, session),
@@ -341,12 +339,6 @@ def test_initial_sync_completes_empty_baseline_without_processing_plan(
         lambda *_args: GoogleDriveDocumentsResult((), complete=True),
     )
 
-    def count_fails(*_args: object) -> int:
-        raise GoogleApiError("Google Drive is unavailable", kind="transient")
-
-    # Counting skipped files is informational; its failure must not fail the sync.
-    monkeypatch.setattr(full_sync, "count_unsupported_files", count_fails)
-
     result = run_initial_sync(
         cast(Session, session),
         Settings(),
@@ -361,7 +353,7 @@ def test_initial_sync_completes_empty_baseline_without_processing_plan(
     assert session.rollbacks == 0
 
 
-def test_initial_sync_lists_folders_once_for_discovery_and_the_skipped_count(
+def test_initial_sync_lists_folders_once_and_passes_them_to_discovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = _connection()
@@ -389,10 +381,6 @@ def test_initial_sync_lists_folders_once_for_discovery_and_the_skipped_count(
         received.append(args[-1])
         return GoogleDriveDocumentsResult((), complete=True)
 
-    def count(*args: object) -> int:
-        received.append(args[-1])
-        return 0
-
     monkeypatch.setattr(full_sync, "create_sync_run", lambda _session, _user_id: run)
     monkeypatch.setattr(
         full_sync,
@@ -401,7 +389,6 @@ def test_initial_sync_lists_folders_once_for_discovery_and_the_skipped_count(
     )
     monkeypatch.setattr(full_sync, "list_all_google_drive_folders", list_folders)
     monkeypatch.setattr(full_sync, "discover_selected_google_docs", discover)
-    monkeypatch.setattr(full_sync, "count_unsupported_files", count)
 
     result = run_initial_sync(
         cast(Session, session), Settings(), connection, cast(EmbeddingProvider, FakeProvider())
@@ -409,7 +396,7 @@ def test_initial_sync_lists_folders_once_for_discovery_and_the_skipped_count(
 
     assert result.status == COMPLETED
     assert len(listings) == 1
-    assert received == [{"sub": ("folder",)}, {"sub": ("folder",)}]
+    assert received == [{"sub": ("folder",)}]
 
 
 def test_initial_sync_updates_metadata_of_a_moved_document_without_reindexing(
@@ -650,6 +637,7 @@ def _incremental_setup(
         return full_sync.DocumentSyncResult("indexed", ingested=True)
 
     monkeypatch.setattr(full_sync, "list_all_drive_changes", list_changes)
+    monkeypatch.setattr(full_sync, "_previous_unsupported_count", lambda *_args: 0)
     monkeypatch.setattr(
         full_sync,
         "list_selected_folders",
@@ -846,11 +834,10 @@ def test_incremental_sync_with_no_changes_still_advances_the_bookmark(
         raise AssertionError("an empty change feed must not list Drive")
 
     monkeypatch.setattr(full_sync, "list_all_google_drive_folders", must_not_list)
-    monkeypatch.setattr(full_sync, "count_unsupported_files", must_not_list)
+    monkeypatch.setattr(full_sync, "_previous_unsupported_count", lambda *_args: 7)
 
     result = full_sync.run_incremental_sync(
-        # The previous run's skipped-file count, then the sync state for the bookmark.
-        cast(Session, FakeSession([7, state])),
+        cast(Session, FakeSession([state])),
         Settings(),
         connection,
         cast(EmbeddingProvider, FakeProvider()),

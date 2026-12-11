@@ -10,11 +10,9 @@ from app.integrations.google.drive import (
     GOOGLE_DRIVE_ABOUT_URL,
     GOOGLE_DRIVE_CHANGES_URL,
     GOOGLE_DRIVE_DOCUMENT_FIELDS,
-    GOOGLE_DRIVE_DOCUMENT_QUERY,
     GOOGLE_DRIVE_FILES_URL,
     GOOGLE_DRIVE_FOLDER_FIELDS,
     GOOGLE_DRIVE_FOLDER_QUERY,
-    GOOGLE_DRIVE_OTHER_FILES_QUERY,
     GOOGLE_DRIVE_START_PAGE_TOKEN_URL,
     GoogleDriveClient,
 )
@@ -291,6 +289,12 @@ def test_drive_document_listing_keeps_owned_shared_docs_and_excludes_unowned_doc
                         "version": "42",
                         "webViewLink": "https://docs.google.com/document/d/doc-1/edit",
                     },
+                    {"id": "pdf-1", "name": "Scan", "mimeType": "application/pdf"},
+                    {
+                        "id": "sub",
+                        "name": "Subfolder",
+                        "mimeType": "application/vnd.google-apps.folder",
+                    },
                     {
                         "id": "shared-doc",
                         "name": "Shared",
@@ -322,6 +326,7 @@ def test_drive_document_listing_keeps_owned_shared_docs_and_excludes_unowned_doc
 
     page = GoogleDriveClient().list_documents(
         "access-token",
+        ["folder-1", "it's"],
         page_token="previous-page",
         page_size=25,
     )
@@ -330,9 +335,10 @@ def test_drive_document_listing_keeps_owned_shared_docs_and_excludes_unowned_doc
         "corpora": "user",
         "fields": GOOGLE_DRIVE_DOCUMENT_FIELDS,
         "pageSize": "25",
-        "q": GOOGLE_DRIVE_DOCUMENT_QUERY,
+        # Only the given folders, with quotes in ids escaped.
+        "q": "('folder-1' in parents or 'it\\'s' in parents) and mimeType != "
+        "'application/vnd.google-apps.folder' and trashed = false and 'me' in owners",
         "spaces": "drive",
-        "orderBy": "modifiedTime desc, name",
         "pageToken": "previous-page",
     }
     assert page == GoogleDriveFilePage(
@@ -359,7 +365,14 @@ def test_drive_document_listing_keeps_owned_shared_docs_and_excludes_unowned_doc
             ),
         ),
         next_page_token="next-page",
+        # The PDF is counted as skipped; the subfolder is neither a Doc nor counted.
+        other_files=1,
     )
+
+
+def test_drive_document_listing_needs_at_least_one_folder() -> None:
+    with pytest.raises(ValueError, match="folder_ids"):
+        GoogleDriveClient().list_documents("access-token", [])
 
 
 def test_google_docs_client_returns_raw_structural_content(
@@ -529,33 +542,4 @@ def test_drive_client_rejects_a_malformed_change_feed(
     with pytest.raises(GoogleApiError) as error:
         GoogleDriveClient().list_changes("access-token", "bookmark")
 
-    assert error.value.kind == "malformed"
-
-
-def test_drive_lists_parents_of_owned_files_that_are_not_docs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_client = FakeClient(
-        FakeResponse(200, {"nextPageToken": "p2", "files": [{"parents": ["f1"]}, {}]})
-    )
-    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
-
-    parents, next_page_token = GoogleDriveClient().list_other_file_parents("access-token")
-
-    assert parents == (("f1",), ())
-    assert next_page_token == "p2"
-    assert fake_client.params is not None
-    assert fake_client.params["q"] == GOOGLE_DRIVE_OTHER_FILES_QUERY
-    assert "'me' in owners" in GOOGLE_DRIVE_OTHER_FILES_QUERY
-    assert "!= 'application/vnd.google-apps.document'" in GOOGLE_DRIVE_OTHER_FILES_QUERY
-
-
-def test_drive_rejects_malformed_parents_of_other_files(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_client = FakeClient(FakeResponse(200, {"files": [{"parents": "f1"}]}))
-    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
-
-    with pytest.raises(GoogleApiError, match="invalid file metadata") as error:
-        GoogleDriveClient().list_other_file_parents("access-token")
     assert error.value.kind == "malformed"

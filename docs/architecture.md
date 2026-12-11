@@ -74,7 +74,7 @@ A sync runs as a background task. Only one can run per user at a time, and runs 
 ```mermaid
 flowchart TD
     S["Sync now"] --> B{"Change bookmark saved?"}
-    B -- no --> F["Full sync: list every owned Doc,<br/>keep those under selected folders"]
+    B -- no --> F["Full sync: list owned files in the<br/>selected folders and their subfolders"]
     B -- yes --> I["Incremental sync: read the Drive change feed<br/>since the bookmark"]
     I -- "feed error or expired bookmark" --> F
     F --> R["Remove Docs no longer in scope<br/>(only after a complete listing)"]
@@ -89,7 +89,7 @@ flowchart TD
     E -- "no / rate limited" --> N["Keep the old bookmark so<br/>the next sync retries"]
 ```
 
-- **Scope:** native Google Docs you own, anywhere under a selected folder, shared or not. Other file types are counted and reported as skipped.
+- **Scope:** native Google Docs you own, anywhere under a selected folder, shared or not. Other file types are counted and reported as skipped; the count comes from the same listing on a full sync and is carried over by incremental syncs.
 - **Changing folders** clears the bookmark, so the next sync is a full one.
 - **Speed:** an empty change feed finishes without listing Drive. Otherwise up to `SYNC_CONCURRENCY` Docs (default 4) are downloaded, chunked and embedded at once in worker threads, while saving stays on one thread in Drive order.
 - **Failures** are recorded per Doc, with stage `ingestion` or `indexing` and a reason code, and shown in Sources. A rate limit or an out-of-credit error stops the run early with a plain message.
