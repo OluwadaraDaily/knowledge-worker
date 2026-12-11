@@ -25,6 +25,10 @@ GOOGLE_DRIVE_FOLDER_QUERY = f"mimeType = '{GOOGLE_DRIVE_FOLDER_MIME_TYPE}' and t
 GOOGLE_DRIVE_FOLDER_FIELDS = "nextPageToken,files(id,name,mimeType,parents,ownedByMe,trashed)"
 GOOGLE_DRIVE_MAX_PAGE_SIZE = 1000
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
+# Every owned Doc, for picking Docs one by one.
+GOOGLE_DRIVE_OWNED_DOCS_QUERY = (
+    f"mimeType = '{GOOGLE_DOC_MIME_TYPE}' and trashed = false and 'me' in owners"
+)
 # Owned, non-folder files directly inside given folders; Docs are synced, the rest counted.
 GOOGLE_DRIVE_FOLDER_FILES_QUERY = (
     "({parents}) and mimeType != '"
@@ -48,6 +52,24 @@ class GoogleDriveClient:
             access_token,
             GOOGLE_DRIVE_ABOUT_URL,
             params={"fields": "user"},
+        )
+
+    def list_owned_documents(
+        self, access_token: str, *, page_token: str | None = None
+    ) -> GoogleDriveFilePage:
+        """One page of every owned Doc, newest first."""
+        params = {
+            "corpora": "user",
+            "fields": GOOGLE_DRIVE_DOCUMENT_FIELDS,
+            "pageSize": str(GOOGLE_DRIVE_MAX_PAGE_SIZE),
+            "q": GOOGLE_DRIVE_OWNED_DOCS_QUERY,
+            "spaces": "drive",
+            "orderBy": "modifiedTime desc",
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        return _parse_document_page(
+            self._api_client.get_json(access_token, GOOGLE_DRIVE_FILES_URL, params=params)
         )
 
     def get_document_metadata(self, access_token: str, file_id: str) -> GoogleDriveFile | None:

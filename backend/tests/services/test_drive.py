@@ -596,3 +596,19 @@ def test_drive_client_raises_other_errors_for_a_picked_doc(
     with pytest.raises(GoogleApiError) as error:
         GoogleDriveClient().get_document_metadata("access-token", "doc-1")
     assert error.value.kind == "authentication"
+
+
+def test_drive_lists_every_owned_doc_newest_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_client = FakeClient(FakeResponse(200, {"nextPageToken": "p2", "files": [_doc("doc-1")]}))
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    page = GoogleDriveClient().list_owned_documents("access-token", page_token="p1")
+
+    assert [file.id for file in page.files] == ["doc-1"]
+    assert page.next_page_token == "p2"
+    assert fake_client.params is not None
+    assert fake_client.params["q"] == (
+        "mimeType = 'application/vnd.google-apps.document' and trashed = false and 'me' in owners"
+    )
+    assert fake_client.params["orderBy"] == "modifiedTime desc"
+    assert fake_client.params["pageToken"] == "p1"

@@ -11,7 +11,7 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.session import get_session
 from app.integrations.google.client import GoogleApiError
-from app.integrations.google.interfaces import GoogleDriveFolder
+from app.integrations.google.interfaces import GoogleDriveFile, GoogleDriveFolder
 from app.main import create_app
 
 
@@ -520,3 +520,71 @@ def test_picked_docs_cannot_change_while_a_sync_is_running(
         app.dependency_overrides.clear()
 
     assert response.status_code == 409
+
+
+def test_owned_docs_come_with_their_folder_path_and_ancestors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app()
+    connection = GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+    app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
+
+    def doc(file_id: str, *parents: str) -> GoogleDriveFile:
+        return GoogleDriveFile(
+            id=file_id,
+            name=file_id.title(),
+            mime_type="application/vnd.google-apps.document",
+            parents=parents,
+            created_at=None,
+            modified_at=None,
+            web_url=None,
+        )
+
+    refreshes: list[bool] = []
+
+    def docs(*_args: object, refresh: bool = False) -> tuple[GoogleDriveFile, ...]:
+        refreshes.append(refresh)
+        return (
+            doc("nested", "interviews"),
+            doc("loose", "my-drive"),
+            doc("shared", "someone-elses-folder"),
+            doc("looping", "loop-a"),
+        )
+
+    monkeypatch.setattr(google_drive_module, "cached_owned_google_docs", docs)
+    monkeypatch.setattr(
+        google_drive_module,
+        "cached_google_drive_folders",
+        lambda *_args, **_kwargs: (
+            GoogleDriveFolder(id="research", name="Research", parents=("my-drive",)),
+            GoogleDriveFolder(id="interviews", name="Interviews", parents=("research",)),
+            # Malformed Drive data must not hang the request.
+            GoogleDriveFolder(id="loop-a", name="A", parents=("loop-b",)),
+            GoogleDriveFolder(id="loop-b", name="B", parents=("loop-a",)),
+        ),
+    )
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set("google_connection_id", str(connection.id))
+            response = test_client.get("/api/v1/drive/documents")
+            test_client.get("/api/v1/drive/documents?refresh=true")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    by_id = {document["id"]: document for document in response.json()}
+    assert by_id["nested"]["path"] == ["Research", "Interviews"]
+    assert by_id["nested"]["folder_ids"] == ["interviews", "research"]
+    assert by_id["nested"]["in_my_drive"] is False
+    assert by_id["loose"]["path"] == []
+    assert by_id["loose"]["in_my_drive"] is True
+    assert by_id["shared"]["folder_ids"] == []
+    assert by_id["looping"]["folder_ids"] == ["loop-a", "loop-b"]
+    assert refreshes == [False, True]

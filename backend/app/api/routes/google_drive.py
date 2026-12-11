@@ -24,6 +24,7 @@ from app.services.google_drive.folder_cache import (
     MY_DRIVE_NAME,
     cached_drive_root_id,
     cached_google_drive_folders,
+    cached_owned_google_docs,
 )
 from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
@@ -63,6 +64,18 @@ class SelectedFoldersRequest(BaseModel):
 class SelectedFolderResponse(BaseModel):
     id: str
     name: str
+
+
+class OwnedDocumentResponse(BaseModel):
+    id: str
+    name: str
+    modified_at: datetime | None
+    # Folder names from the top of My Drive down to the Doc's folder.
+    path: list[str]
+    # Every folder the Doc is inside, nearest first: a Doc is covered when any is selected.
+    folder_ids: list[str]
+    # Directly in My Drive, outside any folder: covered when My Drive is selected.
+    in_my_drive: bool
 
 
 class PickedDocumentRequest(BaseModel):
@@ -315,3 +328,40 @@ def put_picked_google_docs(
         SelectedFolderResponse(id=pick.google_file_id, name=pick.name)
         for pick in replace_picked_documents(session, connection.user_id, pairs)
     ]
+
+
+@google_drive_router.get(
+    "/documents",
+    response_model=list[OwnedDocumentResponse],
+    summary="List every owned Google Doc, newest first, for picking",
+)
+def get_owned_google_docs(
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+    refresh: bool = Query(default=False, description="List Drive again instead of the cache"),
+) -> list[OwnedDocumentResponse]:
+    settings = get_settings()
+    documents = cached_owned_google_docs(session, settings, connection, refresh=refresh)
+    folders = {
+        folder.id: folder
+        for folder in cached_google_drive_folders(session, settings, connection, refresh=refresh)
+    }
+    root_id = cached_drive_root_id(session, settings, connection)
+    responses = []
+    for document in documents:
+        parent = document.parents[0] if document.parents else None
+        chain: list[str] = []
+        while parent in folders and parent not in chain:  # "not in chain" guards a cycle
+            chain.append(parent)
+            parent = folders[parent].parents[0] if folders[parent].parents else None
+        responses.append(
+            OwnedDocumentResponse(
+                id=document.id,
+                name=document.name,
+                modified_at=document.modified_at,
+                path=[folders[folder_id].name for folder_id in reversed(chain)],
+                folder_ids=chain,
+                in_my_drive=root_id in document.parents,
+            )
+        )
+    return responses

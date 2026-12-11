@@ -102,3 +102,29 @@ def test_my_drive_id_is_fetched_once_and_dropped_on_forget(
     root()
 
     assert len(fetches) == 2
+
+
+def test_owned_docs_are_cached_until_refreshed_or_forgotten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    listings: list[None] = []
+
+    def list_docs(*_args: object) -> tuple[()]:
+        listings.append(None)
+        return ()
+
+    monkeypatch.setattr(folder_cache, "list_all_owned_google_docs", list_docs)
+    connection = _connection()
+
+    def docs(refresh: bool = False) -> None:
+        folder_cache.cached_owned_google_docs(
+            cast(Session, object()), Settings(), connection, refresh=refresh
+        )
+
+    docs()
+    docs()
+    docs(refresh=True)
+    folder_cache.forget_google_drive_folders(connection.id)
+    docs()
+
+    assert len(listings) == 3

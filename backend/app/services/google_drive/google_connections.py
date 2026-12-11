@@ -310,6 +310,32 @@ def list_google_drive_documents_with_status(
     )
 
 
+def list_all_owned_google_docs(
+    session: Session, settings: Settings, connection: GoogleConnection
+) -> tuple[GoogleDriveFile, ...]:
+    """Every owned Doc in the Drive, newest first."""
+    client = GoogleDriveClient()
+    files: list[GoogleDriveFile] = []
+    page_token: str | None = None
+    seen_page_tokens: set[str] = set()
+    while True:
+        page = _run_with_google_access_token(
+            session,
+            settings,
+            connection,
+            partial(client.list_owned_documents, page_token=page_token),
+        )
+        files.extend(page.files)
+        if page.next_page_token is None:
+            return tuple(files)
+        if page.next_page_token in seen_page_tokens:
+            raise GoogleApiError(
+                "Google Drive returned a non-advancing document page token", kind="malformed"
+            )
+        seen_page_tokens.add(page.next_page_token)
+        page_token = page.next_page_token
+
+
 def fetch_picked_google_docs(
     session: Session,
     settings: Settings,
