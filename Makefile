@@ -5,7 +5,7 @@ PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend test-frontend build db-up migrate migrate-test \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
-	run-evaluation index-baseline-plans eval-report rotate-token-key
+	run-evaluation index-baseline-plans eval-report rotate-token-key bench-sync
 
 help:
 	@printf '%s\n' \
@@ -27,7 +27,8 @@ help:
 		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])' \
 		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans' \
 		'eval-report           Save run scores as CSV and Markdown in backend/evals/reports (DATASET=my-docs [OUTPUT=<file>.csv|.md])' \
-		'rotate-token-key      Re-encrypt stored Google tokens with the first TOKEN_ENCRYPTION_KEY'
+		'rotate-token-key      Re-encrypt stored Google tokens with the first TOKEN_ENCRYPTION_KEY' \
+		'bench-sync            Time Drive and sync stages (MODE=folders|sync|full|first; first indexes a copy, pkw_bench)'
 
 install:
 	uv sync --project $(BACKEND_DIR)
@@ -92,6 +93,17 @@ seed-processing-plan:
 
 rotate-token-key:
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.rotate_token_key
+
+# first: copies the main database to pkw_bench without its Docs, so every Doc is indexed
+# (costs OpenAI embeddings) while your own index stays untouched.
+bench-sync:
+	@case "$(MODE)" in folders|sync|full|first) ;; *) echo 'Usage: make bench-sync MODE=folders|sync|full|first'; exit 2;; esac
+ifeq ($(MODE),first)
+	docker compose exec -T postgres sh -c 'dropdb -U "$$POSTGRES_USER" --if-exists pkw_bench && createdb -U "$$POSTGRES_USER" pkw_bench && pg_dump -U "$$POSTGRES_USER" "$$POSTGRES_DB" | psql -q -U "$$POSTGRES_USER" pkw_bench >/dev/null && psql -q -U "$$POSTGRES_USER" pkw_bench -c "DELETE FROM documents; UPDATE sync_states SET change_page_token = NULL;"'
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.bench_sync full --database pkw_bench
+else
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.bench_sync $(MODE)
+endif
 
 check-eval-dataset:
 	@test -n "$(DATASET)" || { echo 'Usage: make check-eval-dataset DATASET=backend/evals/<file>.jsonl'; exit 2; }
