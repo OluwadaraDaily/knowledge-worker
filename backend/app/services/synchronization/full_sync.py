@@ -499,6 +499,11 @@ def run_incremental_sync(
         }
         # The feed can list one file several times; the last entry is its current state.
         latest = {change.file_id: change.file for change in changes}
+        if not latest:
+            # Nothing changed in Drive, so neither did the folders or the skipped files:
+            # skip both listings and keep the last count.
+            run.files_unsupported = _previous_unsupported_count(session, run)
+            return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
         candidates = [file for file in latest.values() if file is not None]
         folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
         files = [
@@ -546,6 +551,20 @@ def run_incremental_sync(
         return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
     except Exception:
         return _fail(session, run)
+
+
+def _previous_unsupported_count(session: Session, run: SyncRun) -> int:
+    count = session.scalar(
+        select(SyncRun.files_unsupported)
+        .where(
+            SyncRun.user_id == run.user_id,
+            SyncRun.id != run.id,
+            SyncRun.status.in_((COMPLETED, PARTIALLY_FAILED)),
+        )
+        .order_by(SyncRun.created_at.desc())
+        .limit(1)
+    )
+    return count or 0
 
 
 def _folder_parents(

@@ -838,8 +838,15 @@ def test_incremental_sync_with_no_changes_still_advances_the_bookmark(
     processed: list[str] = []
     connection, run, state = _incremental_setup(monkeypatch, (), processed)
 
+    def must_not_list(*_args: object) -> object:
+        raise AssertionError("an empty change feed must not list Drive")
+
+    monkeypatch.setattr(full_sync, "list_all_google_drive_folders", must_not_list)
+    monkeypatch.setattr(full_sync, "count_unsupported_files", must_not_list)
+
     result = full_sync.run_incremental_sync(
-        cast(Session, FakeSession([state])),
+        # The previous run's skipped-file count, then the sync state for the bookmark.
+        cast(Session, FakeSession([7, state])),
         Settings(),
         connection,
         cast(EmbeddingProvider, FakeProvider()),
@@ -849,6 +856,7 @@ def test_incremental_sync_with_no_changes_still_advances_the_bookmark(
 
     assert result.status == COMPLETED
     assert processed == []
+    assert result.files_unsupported == 7
     assert state.change_page_token == "new"
 
 
