@@ -2,15 +2,19 @@
 
 How to choose what gets indexed, keep it up to date, and read the results. For what happens inside a sync, see [architecture.md](architecture.md#sync).
 
-## Choosing folders
+## Choosing folders and Docs
 
-Open **Sources → Change folders**. The picker lists the folders you own in My Drive.
+Open **Sources → Change folders**. The picker has two tabs: **Folders** lists the folders you own in My Drive, and **Docs** lists every Doc you own.
 
-Selecting a folder includes everything under it, nested folders too. The first entry, **My Drive (top level)**, is different: it includes only the Docs sitting directly in My Drive, outside any folder, not the folders under it. **Save and sync** stores the selection and starts a sync straight away.
+Selecting a folder includes everything under it, nested folders too. The first entry, **My Drive (top level)**, is different: it includes only the Docs sitting directly in My Drive, outside any folder, not the folders under it.
+
+In the **Docs** tab, search by title or folder and tick single Docs. Docs a selected folder already includes are shown as **Included**. A picked Doc stays indexed even if its folder isn't selected; unpick it to remove it from the index on the next sync.
+
+**Save and sync** stores the folders and Docs together and starts one full sync straight away.
 
 These are indexed:
 
-- native Google Docs that you own, inside a selected folder (or directly in My Drive, if **My Drive (top level)** is selected), whether or not they're shared with anyone
+- native Google Docs that you own, inside a selected folder (or directly in My Drive, if **My Drive (top level)** is selected), or picked in the **Docs** tab, whether or not they're shared with anyone
 
 These are skipped:
 

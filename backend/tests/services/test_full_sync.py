@@ -1220,3 +1220,60 @@ def test_incremental_sync_processes_a_changed_pick_outside_the_selected_folders(
 
     assert result.status == COMPLETED
     assert processed == ["picked"]
+
+
+@pytest.mark.parametrize("pick_readable", [True, False])
+def test_full_sync_removes_unpicked_docs_but_never_after_a_failed_pick(
+    monkeypatch: pytest.MonkeyPatch, pick_readable: bool
+) -> None:
+    connection = _connection()
+    session = FakeSession([])
+    monkeypatch.setattr(
+        full_sync,
+        "list_selected_folders",
+        lambda *_args: [IndexedFolder(google_folder_id="folder", name="Folder", enabled=True)],
+    )
+    monkeypatch.setattr(
+        full_sync,
+        "discover_selected_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult((_file("in-folder"),), complete=True),
+    )
+    # "still-picked" stays picked; "unpicked" was picked before and is now gone from the list.
+    monkeypatch.setattr(full_sync, "list_picked_documents", lambda *_args: [_pick("still-picked")])
+    monkeypatch.setattr(
+        full_sync,
+        "fetch_picked_google_docs",
+        lambda *_args: GoogleDriveDocumentsResult(
+            (_file("still-picked"),) if pick_readable else (), complete=pick_readable
+        ),
+    )
+    monkeypatch.setattr(full_sync, "_process_documents", lambda *_args: None)
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        status="pending",
+        sync_type="initial",
+        documents_discovered=0,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_deleted=0,
+        documents_failed=0,
+    )
+
+    full_sync.run_initial_sync(
+        cast(Session, session),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+    )
+
+    removals = [sql for sql in session.executed if sql.startswith("DELETE FROM documents")]
+    if pick_readable:
+        # Everything indexed except these two leaves the index, including "unpicked".
+        [parameters] = session.parameters
+        assert set(parameters["google_file_id_1"]) == {"in-folder", "still-picked"}  # type: ignore[call-overload]
+    else:
+        # The pick couldn't be read, so the listing is incomplete: nothing is removed.
+        assert removals == []

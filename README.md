@@ -6,6 +6,7 @@ Ask questions about your own Google Docs and get answers with links to the Docs 
 
 - **Connect Google** with read-only Drive and Docs access.
 - **Choose folders** in My Drive. Every Google Doc you own inside them, including nested folders, gets indexed. Choose **My Drive (top level)** to also include Docs that aren't in any folder.
+- **Or pick single Docs** in the picker's **Docs** tab: search your Docs by title or folder and tick just the ones you want.
 - **Sync.** The first sync reads everything. Later syncs only process what changed in Drive since the last one: edits, renames, moves and deletions.
 - **Ask.** Questions are answered only from your Docs, with citations. If your Docs don't contain the answer, it says so instead of guessing.
 - **Evaluate retrieval.** Measure how well different chunking and search setups find the right Doc for a set of your own questions (Hit@K, MRR).
@@ -157,17 +158,17 @@ The API is served at <http://127.0.0.1:8000/api/v1/>, with interactive documenta
 
 ## Troubleshooting
 
-| Symptom                                             | Cause and fix                                                                                                                                                                     |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make db-up` fails with "port is already allocated" | Another PostgreSQL is using 5432 or 5433. Stop it, for example with `brew services stop postgresql`, or change the ports in `docker-compose.yml` and `.env`.                      |
-| `password authentication failed`                    | The passwords in `DATABASE_URL` and `POSTGRES_PASSWORD` differ. If the Docker volume was created with an old password, run `docker compose down -v`. This deletes local data.     |
-| Google shows `redirect_uri_mismatch`                | The callback URI in Google Cloud doesn't exactly match `BACKEND_URL` + `/api/v1/auth/google/callback`.                                                                            |
-| Google shows "Access blocked" or "app not verified" | Add your account under **Test users** on the consent screen.                                                                                                                      |
-| A Doc never shows up after syncing                  | It must be a native Google Doc that you own, inside a selected folder. Word files and PDFs are counted as skipped. Docs not in any folder need **My Drive (top level)** selected. |
-| The app asks you to reconnect Google                | Google access was revoked or expired, or `TOKEN_ENCRYPTION_KEY` changed without a rotation. Reconnect from Settings.                                                              |
-| "Sync paused because too many requests were sent"   | Google or OpenAI rate limit. Sync again in a few minutes; it continues where it stopped.                                                                                          |
-| "The OpenAI account has no remaining credit"        | Add credit or raise the spending limit in your OpenAI account.                                                                                                                    |
-| Ask says "Embedding provider is not configured"     | `OPENAI_API_KEY` is missing or still `change-me`. Set it and restart the backend.                                                                                                 |
+| Symptom                                             | Cause and fix                                                                                                                                                                                                          |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make db-up` fails with "port is already allocated" | Another PostgreSQL is using 5432 or 5433. Stop it, for example with `brew services stop postgresql`, or change the ports in `docker-compose.yml` and `.env`.                                                           |
+| `password authentication failed`                    | The passwords in `DATABASE_URL` and `POSTGRES_PASSWORD` differ. If the Docker volume was created with an old password, run `docker compose down -v`. This deletes local data.                                          |
+| Google shows `redirect_uri_mismatch`                | The callback URI in Google Cloud doesn't exactly match `BACKEND_URL` + `/api/v1/auth/google/callback`.                                                                                                                 |
+| Google shows "Access blocked" or "app not verified" | Add your account under **Test users** on the consent screen.                                                                                                                                                           |
+| A Doc never shows up after syncing                  | It must be a native Google Doc that you own, inside a selected folder. Word files and PDFs are counted as skipped. Docs not in any folder need **My Drive (top level)** selected, or pick the Doc in the **Docs** tab. |
+| The app asks you to reconnect Google                | Google access was revoked or expired, or `TOKEN_ENCRYPTION_KEY` changed without a rotation. Reconnect from Settings.                                                                                                   |
+| "Sync paused because too many requests were sent"   | Google or OpenAI rate limit. Sync again in a few minutes; it continues where it stopped.                                                                                                                               |
+| "The OpenAI account has no remaining credit"        | Add credit or raise the spending limit in your OpenAI account.                                                                                                                                                         |
+| Ask says "Embedding provider is not configured"     | `OPENAI_API_KEY` is missing or still `change-me`. Set it and restart the backend.                                                                                                                                      |
 
 ## License
 
