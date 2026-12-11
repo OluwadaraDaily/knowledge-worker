@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.client import GoogleApiError, GoogleApiErrorKind
+from app.integrations.google.drive import GoogleDriveClient
 from app.integrations.google.interfaces import (
     GoogleDriveChange,
     GoogleDriveChangePage,
@@ -603,9 +604,7 @@ def test_picked_docs_are_fetched_and_unusable_ones_left_out(
     monkeypatch.setattr(
         google_connections_module, "get_valid_google_access_token", lambda *_args: "token"
     )
-    monkeypatch.setattr(
-        google_connections_module.GoogleDriveClient, "get_document_metadata", metadata
-    )
+    monkeypatch.setattr(GoogleDriveClient, "get_document_metadata", metadata)
     connection = GoogleConnection(
         user_id=UUID(int=0), google_account_id="google-id", email="u@example.com", scopes=[]
     )

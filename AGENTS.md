@@ -71,3 +71,8 @@
 
 - Before calling a function, endpoint, or type unused, search the whole repository with `rg` from the root, including `frontend/src`, tests, and calls through a module (`module.function(...)`).
 - Do not rely on `grep --include=*.py` under zsh (the glob fails silently) or on piping results through `head`.
+
+## 14. Run tools with their CI config
+
+- Run backend tools from `backend/` (as `make typecheck` and CI do) so they read `backend/pyproject.toml`; running `mypy` from the repo root skips its strict settings and misses errors CI catches.
+- Before calling checks green, use the `make` targets the pre-push hook runs, not ad-hoc commands.

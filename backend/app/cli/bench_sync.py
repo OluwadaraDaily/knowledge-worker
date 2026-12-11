@@ -21,6 +21,7 @@ from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_database_url
 from app.integrations.google.client import GoogleApiClient
+from app.services.document_processing.document_processing import create_document_chunk_set
 from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
     list_google_folder_hierarchy,
@@ -61,8 +62,9 @@ def _install_timers() -> None:
         return timed(label, original_get_json)(self, access_token, url, **kwargs)
 
     GoogleApiClient.get_json = get_json  # type: ignore[method-assign]
-    full_sync.create_document_chunk_set = timed(  # type: ignore[assignment]
-        "chunk+embed+save per Doc", full_sync.create_document_chunk_set
+    # Replaced in full_sync's namespace, where the sync looks the name up.
+    full_sync.__dict__["create_document_chunk_set"] = timed(
+        "chunk+embed+save per Doc", create_document_chunk_set
     )
 
 

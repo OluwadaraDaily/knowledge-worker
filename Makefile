@@ -49,7 +49,8 @@ lint-frontend:
 	npm --prefix $(FRONTEND_DIR) run lint
 
 typecheck:
-	$(PYTHON_BIN)/mypy $(BACKEND_DIR)/app $(BACKEND_DIR)/tests
+	# From backend/, like CI, so mypy reads its strict config in backend/pyproject.toml.
+	cd $(BACKEND_DIR) && .venv/bin/mypy
 
 format:
 	$(PYTHON_BIN)/ruff format $(BACKEND_DIR)
