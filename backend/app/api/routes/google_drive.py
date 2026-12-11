@@ -22,9 +22,9 @@ from app.services.google_drive.document_picks import (
 )
 from app.services.google_drive.folder_cache import (
     MY_DRIVE_NAME,
+    cached_drive_listings_for_picking,
     cached_drive_root_id,
     cached_google_drive_folders,
-    cached_owned_google_docs,
 )
 from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
@@ -341,13 +341,10 @@ def get_owned_google_docs(
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
     refresh: bool = Query(default=False, description="List Drive again instead of the cache"),
 ) -> list[OwnedDocumentResponse]:
-    settings = get_settings()
-    documents = cached_owned_google_docs(session, settings, connection, refresh=refresh)
-    folders = {
-        folder.id: folder
-        for folder in cached_google_drive_folders(session, settings, connection, refresh=refresh)
-    }
-    root_id = cached_drive_root_id(session, settings, connection)
+    documents, folder_list, root_id = cached_drive_listings_for_picking(
+        session, get_settings(), connection, refresh=refresh
+    )
+    folders = {folder.id: folder for folder in folder_list}
     responses = []
     for document in documents:
         parent = document.parents[0] if document.parents else None

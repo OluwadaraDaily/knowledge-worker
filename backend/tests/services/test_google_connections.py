@@ -622,3 +622,62 @@ def test_picked_docs_are_fetched_and_unusable_ones_left_out(
     # A pick that could not be read leaves the listing incomplete, so nothing is removed.
     assert [file.id for file in broken.files] == ["doc-1"]
     assert broken.complete is False
+
+
+def test_drive_listings_run_at_once_and_each_follows_its_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = GoogleDriveFolder(id="f", name="F", parents=())
+
+    def list_folders(
+        _self: object, _token: str, *, page_token: str | None = None, page_size: int = 1000
+    ) -> GoogleDriveFolderPage:
+        del page_size
+        return GoogleDriveFolderPage(
+            folders=(folder,), next_page_token="p2" if page_token is None else None
+        )
+
+    def list_owned_documents(
+        _self: object, _token: str, *, page_token: str | None = None
+    ) -> GoogleDriveFilePage:
+        del page_token
+        return GoogleDriveFilePage(files=(_doc("doc-1"),), next_page_token=None)
+
+    monkeypatch.setattr(
+        google_connections_module, "get_valid_google_access_token", lambda *_args: "token"
+    )
+    monkeypatch.setattr(GoogleDriveClient, "list_folders", list_folders)
+    monkeypatch.setattr(GoogleDriveClient, "list_owned_documents", list_owned_documents)
+    monkeypatch.setattr(GoogleDriveClient, "get_root_folder_id", lambda *_args: "root-id")
+    connection = GoogleConnection(
+        user_id=UUID(int=0), google_account_id="google-id", email="u@example.com", scopes=[]
+    )
+
+    result = google_connections_module.list_drive_in_parallel(
+        cast(Session, FakeSession()), Settings(), connection, ["documents", "folders", "root"]
+    )
+
+    assert [file.id for file in cast(tuple[GoogleDriveFile, ...], result["documents"])] == ["doc-1"]
+    assert result["folders"] == (folder, folder)  # both pages
+    assert result["root"] == "root-id"
+
+
+def test_a_failed_drive_listing_fails_the_whole_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise GoogleApiError("Google API request failed", kind="transient")
+
+    monkeypatch.setattr(
+        google_connections_module, "get_valid_google_access_token", lambda *_args: "token"
+    )
+    monkeypatch.setattr(GoogleDriveClient, "list_folders", broken)
+    monkeypatch.setattr(GoogleDriveClient, "get_root_folder_id", lambda *_args: "root-id")
+    connection = GoogleConnection(
+        user_id=UUID(int=0), google_account_id="google-id", email="u@example.com", scopes=[]
+    )
+
+    with pytest.raises(GoogleApiError):
+        google_connections_module.list_drive_in_parallel(
+            cast(Session, FakeSession()), Settings(), connection, ["folders", "root"]
+        )

@@ -7,6 +7,7 @@ syncs all need it. Callers that must not miss a new or moved folder pass refresh
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from threading import Lock
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -15,9 +16,10 @@ from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.interfaces import GoogleDriveFile, GoogleDriveFolder
 from app.services.google_drive.google_connections import (
+    DriveListing,
     fetch_drive_root_folder_id,
     list_all_google_drive_folders,
-    list_all_owned_google_docs,
+    list_drive_in_parallel,
 )
 
 FOLDER_CACHE_TTL = timedelta(minutes=10)
@@ -65,20 +67,39 @@ def cached_google_drive_folders(
     )
 
 
-def cached_owned_google_docs(
+def cached_drive_listings_for_picking(
     session: Session,
     settings: Settings,
     connection: GoogleConnection,
     *,
     refresh: bool = False,
-) -> tuple[GoogleDriveFile, ...]:
-    """Every owned Doc, for picking; from memory when listed less than FOLDER_CACHE_TTL ago."""
-    return _cached(
-        _docs_cache,
-        connection,
-        refresh,
-        lambda: list_all_owned_google_docs(session, settings, connection),
-    )
+) -> tuple[tuple[GoogleDriveFile, ...], tuple[GoogleDriveFolder, ...], str]:
+    """Owned Docs, owned folders and My Drive's id; whatever isn't cached is fetched at once."""
+    now = datetime.now(UTC)
+    with _lock:
+        docs = _docs_cache.get(connection.id)
+        folders = _cache.get(connection.id)
+        root_id = _root_ids.get(connection.id)
+    wanted: list[DriveListing] = []
+    if refresh or docs is None or now - docs[0] >= FOLDER_CACHE_TTL:
+        wanted.append("documents")
+    if refresh or folders is None or now - folders[0] >= FOLDER_CACHE_TTL:
+        wanted.append("folders")
+    if root_id is None:
+        wanted.append("root")
+    loaded = list_drive_in_parallel(session, settings, connection, wanted) if wanted else {}
+    with _lock:
+        if "documents" in loaded:
+            docs = (now, cast(tuple[GoogleDriveFile, ...], loaded["documents"]))
+            _docs_cache[connection.id] = docs
+        if "folders" in loaded:
+            folders = (now, cast(tuple[GoogleDriveFolder, ...], loaded["folders"]))
+            _cache[connection.id] = folders
+        if "root" in loaded:
+            root_id = cast(str, loaded["root"])
+            _root_ids[connection.id] = root_id
+    assert docs is not None and folders is not None and root_id is not None
+    return docs[1], folders[1], root_id
 
 
 def cached_drive_root_id(session: Session, settings: Settings, connection: GoogleConnection) -> str:

@@ -104,27 +104,50 @@ def test_my_drive_id_is_fetched_once_and_dropped_on_forget(
     assert len(fetches) == 2
 
 
-def test_owned_docs_are_cached_until_refreshed_or_forgotten(
+def test_picking_lists_fetch_only_what_is_not_cached_and_all_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    listings: list[None] = []
+    requests: list[list[str]] = []
+    folder = GoogleDriveFolder(id="f", name="F", parents=())
 
-    def list_docs(*_args: object) -> tuple[()]:
-        listings.append(None)
-        return ()
+    def list_in_parallel(*args: object) -> dict[str, object]:
+        wanted = cast(list[str], args[-1])
+        requests.append(list(wanted))
+        values: dict[str, object] = {"documents": (), "folders": (folder,), "root": "root-id"}
+        return {listing: values[listing] for listing in wanted}
 
-    monkeypatch.setattr(folder_cache, "list_all_owned_google_docs", list_docs)
+    monkeypatch.setattr(folder_cache, "list_drive_in_parallel", list_in_parallel)
     connection = _connection()
 
-    def docs(refresh: bool = False) -> None:
-        folder_cache.cached_owned_google_docs(
+    def picking(refresh: bool = False) -> object:
+        return folder_cache.cached_drive_listings_for_picking(
             cast(Session, object()), Settings(), connection, refresh=refresh
         )
 
-    docs()
-    docs()
-    docs(refresh=True)
-    folder_cache.forget_google_drive_folders(connection.id)
-    docs()
+    first = picking()
+    picking()
+    picking(refresh=True)
 
-    assert len(listings) == 3
+    assert first == ((), (folder,), "root-id")
+    # Everything at once at first; nothing while cached; Refresh re-lists Drive but keeps
+    # My Drive's id, which never changes.
+    assert requests == [["documents", "folders", "root"], ["documents", "folders"]]
+
+
+def test_picking_reuses_a_folder_list_cached_by_the_folder_tree(
+    monkeypatch: pytest.MonkeyPatch, listings: list[str]
+) -> None:
+    requests: list[list[str]] = []
+
+    def list_in_parallel(*args: object) -> dict[str, object]:
+        wanted = cast(list[str], args[-1])
+        requests.append(list(wanted))
+        return {listing: () if listing != "root" else "root-id" for listing in wanted}
+
+    monkeypatch.setattr(folder_cache, "list_drive_in_parallel", list_in_parallel)
+    connection = _connection()
+    _folders(connection)  # opening the Folders tab cached the folder list
+
+    folder_cache.cached_drive_listings_for_picking(cast(Session, object()), Settings(), connection)
+
+    assert requests == [["documents", "root"]]

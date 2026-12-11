@@ -548,27 +548,26 @@ def test_owned_docs_come_with_their_folder_path_and_ancestors(
 
     refreshes: list[bool] = []
 
-    def docs(*_args: object, refresh: bool = False) -> tuple[GoogleDriveFile, ...]:
+    def listings(
+        *_args: object, refresh: bool = False
+    ) -> tuple[tuple[GoogleDriveFile, ...], tuple[GoogleDriveFolder, ...], str]:
         refreshes.append(refresh)
-        return (
+        documents = (
             doc("nested", "interviews"),
             doc("loose", "my-drive"),
             doc("shared", "someone-elses-folder"),
             doc("looping", "loop-a"),
         )
-
-    monkeypatch.setattr(google_drive_module, "cached_owned_google_docs", docs)
-    monkeypatch.setattr(
-        google_drive_module,
-        "cached_google_drive_folders",
-        lambda *_args, **_kwargs: (
+        folders = (
             GoogleDriveFolder(id="research", name="Research", parents=("my-drive",)),
             GoogleDriveFolder(id="interviews", name="Interviews", parents=("research",)),
             # Malformed Drive data must not hang the request.
             GoogleDriveFolder(id="loop-a", name="A", parents=("loop-b",)),
             GoogleDriveFolder(id="loop-b", name="B", parents=("loop-a",)),
-        ),
-    )
+        )
+        return documents, folders, "my-drive"
+
+    monkeypatch.setattr(google_drive_module, "cached_drive_listings_for_picking", listings)
 
     try:
         with TestClient(app) as test_client:
