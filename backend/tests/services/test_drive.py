@@ -564,3 +564,35 @@ def test_drive_client_rejects_a_malformed_my_drive_response(
     with pytest.raises(GoogleApiError) as error:
         GoogleDriveClient().get_root_folder_id("access-token")
     assert error.value.kind == "malformed"
+
+
+@pytest.mark.parametrize(
+    ("response", "kept"),
+    [
+        (FakeResponse(200, _doc("doc-1")), True),
+        (FakeResponse(404), False),  # deleted, or no longer visible to this account
+        (FakeResponse(200, _doc("doc-1", mimeType="application/pdf")), False),
+        (FakeResponse(200, _doc("doc-1", ownedByMe=False)), False),
+        (FakeResponse(200, _doc("doc-1", trashed=True)), False),
+    ],
+)
+def test_drive_client_reads_one_picked_doc_and_leaves_out_unusable_ones(
+    monkeypatch: pytest.MonkeyPatch, response: FakeResponse, kept: bool
+) -> None:
+    fake_client = FakeClient(response)
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    file = GoogleDriveClient().get_document_metadata("access-token", "doc-1")
+
+    assert (file is not None) is kept
+    assert fake_client.url == f"{GOOGLE_DRIVE_FILES_URL}/doc-1"
+
+
+def test_drive_client_raises_other_errors_for_a_picked_doc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(httpx, "Client", lambda timeout: FakeClient(FakeResponse(401)))
+
+    with pytest.raises(GoogleApiError) as error:
+        GoogleDriveClient().get_document_metadata("access-token", "doc-1")
+    assert error.value.kind == "authentication"

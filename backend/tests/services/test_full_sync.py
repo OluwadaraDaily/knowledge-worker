@@ -76,6 +76,7 @@ def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests off the real Drive token call; token tests override this."""
     monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
     monkeypatch.setattr(full_sync, "cached_google_drive_folders", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(full_sync, "list_picked_documents", lambda *_args: [])
     # Settings() reads the environment: process one by one unless a test opts in.
     monkeypatch.setenv("SYNC_CONCURRENCY", "1")
 
@@ -1146,3 +1147,76 @@ def test_my_drive_label_is_not_used_as_a_topic_for_its_docs(
     )
 
     assert names == [{"folder": "Research"}]
+
+
+def _pick(file_id: str) -> SimpleNamespace:
+    return SimpleNamespace(google_file_id=file_id)
+
+
+@pytest.mark.parametrize("picked_complete", [True, False])
+def test_full_sync_adds_picked_docs_the_folders_did_not_cover(
+    monkeypatch: pytest.MonkeyPatch, picked_complete: bool
+) -> None:
+    in_folder = _file("in-folder")
+    fetched: list[object] = []
+
+    def fetch_picked(*args: object) -> GoogleDriveDocumentsResult:
+        fetched.append(args[-1])
+        return GoogleDriveDocumentsResult((_file("picked"),), complete=picked_complete)
+
+    monkeypatch.setattr(
+        full_sync,
+        "list_picked_documents",
+        lambda *_args: [_pick("in-folder"), _pick("picked")],
+    )
+    monkeypatch.setattr(full_sync, "fetch_picked_google_docs", fetch_picked)
+    discovery = GoogleDriveDocumentsResult((in_folder,), complete=True)
+
+    result = full_sync._with_picked_docs(
+        cast(Session, FakeSession([])), Settings(), _connection(), discovery
+    )
+
+    # Picks the folder listing already found are not fetched again.
+    assert fetched == [["picked"]]
+    assert [file.id for file in result.files] == ["in-folder", "picked"]
+    assert result.complete is picked_complete
+
+
+def test_full_sync_without_picks_makes_no_extra_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def must_not_fetch(*_args: object) -> GoogleDriveDocumentsResult:
+        raise AssertionError("no picks, no requests")
+
+    monkeypatch.setattr(full_sync, "fetch_picked_google_docs", must_not_fetch)
+    discovery = GoogleDriveDocumentsResult((_file("doc"),), complete=True)
+
+    result = full_sync._with_picked_docs(
+        cast(Session, FakeSession([])), Settings(), _connection(), discovery
+    )
+
+    assert result is discovery
+
+
+def test_incremental_sync_processes_a_changed_pick_outside_the_selected_folders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    processed: list[str] = []
+    changes = (
+        GoogleDriveChange("picked", _outside("picked")),
+        GoogleDriveChange("other", _outside("other")),
+    )
+    connection, run, state = _incremental_setup(monkeypatch, changes, processed)
+    monkeypatch.setattr(full_sync, "list_picked_documents", lambda *_args: [_pick("picked")])
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, FakeSession([state])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert result.status == COMPLETED
+    assert processed == ["picked"]

@@ -2,7 +2,7 @@ import logging
 import sys
 from collections.abc import Collection, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, cast
 from uuid import UUID
@@ -35,13 +35,16 @@ from app.services.google_drive.document_discovery import (
     discover_selected_google_docs,
     is_in_selected_folders,
 )
+from app.services.google_drive.document_picks import list_picked_documents
 from app.services.google_drive.folder_cache import (
     cached_drive_root_id,
     cached_google_drive_folders,
 )
 from app.services.google_drive.folder_selection import list_selected_folders
 from app.services.google_drive.google_connections import (
+    GoogleDriveDocumentsResult,
     fetch_drive_start_page_token,
+    fetch_picked_google_docs,
     list_all_drive_changes,
 )
 from app.services.ingestion.document_ingestion import ingest_google_document
@@ -422,8 +425,13 @@ def run_initial_sync(
             session, settings, connection, selected_folder_ids, refresh=True
         )
         root_id = _root_id(session, settings, connection, selected_folder_ids)
-        discovery = discover_selected_google_docs(
-            session, settings, connection, selected_folder_ids, folder_parents, root_id
+        discovery = _with_picked_docs(
+            session,
+            settings,
+            connection,
+            discover_selected_google_docs(
+                session, settings, connection, selected_folder_ids, folder_parents, root_id
+            ),
         )
         run.documents_discovered = len(discovery.files)
         run.files_unsupported = discovery.other_files
@@ -542,10 +550,14 @@ def run_incremental_sync(
             folder_parents = _folder_parents(
                 session, settings, connection, selected_folder_ids, refresh=True
             )
+        picked_ids = {
+            pick.google_file_id for pick in list_picked_documents(session, connection.user_id)
+        }
         files = [
             file
             for file in candidates
-            if is_in_selected_folders(file, selected_folder_ids, folder_parents, root_id)
+            if file.id in picked_ids
+            or is_in_selected_folders(file, selected_folder_ids, folder_parents, root_id)
         ]
         in_scope_ids = {file.id for file in files}
         # Leaves the index: Docs that were binned, deleted, or are no longer owned
@@ -600,6 +612,31 @@ def _previous_unsupported_count(session: Session, run: SyncRun) -> int:
         .limit(1)
     )
     return count or 0
+
+
+def _with_picked_docs(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    discovery: GoogleDriveDocumentsResult,
+) -> GoogleDriveDocumentsResult:
+    """Add individually picked Docs that the folder listing didn't already find."""
+    found = {file.id for file in discovery.files}
+    missing = [
+        pick.google_file_id
+        for pick in list_picked_documents(session, connection.user_id)
+        if pick.google_file_id not in found
+    ]
+    if not missing:
+        return discovery
+    picked = fetch_picked_google_docs(session, settings, connection, missing)
+    return replace(
+        discovery,
+        files=discovery.files + picked.files,
+        # Only a complete listing may remove Docs from the index.
+        complete=discovery.complete and picked.complete,
+        warning=discovery.warning or picked.warning,
+    )
 
 
 def _root_id(

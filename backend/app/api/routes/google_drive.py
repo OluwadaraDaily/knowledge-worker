@@ -16,6 +16,10 @@ from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.sync_run import SyncRun
 from app.db.session import get_engine, get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.google_drive.document_picks import (
+    list_picked_documents,
+    replace_picked_documents,
+)
 from app.services.google_drive.folder_cache import (
     MY_DRIVE_NAME,
     cached_drive_root_id,
@@ -59,6 +63,16 @@ class SelectedFoldersRequest(BaseModel):
 class SelectedFolderResponse(BaseModel):
     id: str
     name: str
+
+
+class PickedDocumentRequest(BaseModel):
+    # Drive ids are letters, digits, "-" and "_"; the id ends up in a Drive URL path.
+    id: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=1, max_length=1024)
+
+
+class PickedDocumentsRequest(BaseModel):
+    documents: list[PickedDocumentRequest] = Field(default_factory=list, max_length=1000)
 
 
 class SyncFailureResponse(BaseModel):
@@ -261,3 +275,43 @@ def put_selected_google_drive_folders(
         my_drive + validated_folders,
     )
     return [_selected_folder_response(folder) for folder in selected_folders]
+
+
+@google_drive_router.get(
+    "/documents/picked",
+    response_model=list[SelectedFolderResponse],
+    summary="List individually picked Google Docs",
+)
+def get_picked_google_docs(
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> list[SelectedFolderResponse]:
+    return [
+        SelectedFolderResponse(id=pick.google_file_id, name=pick.name)
+        for pick in list_picked_documents(session, connection.user_id)
+    ]
+
+
+@google_drive_router.put(
+    "/documents/picked",
+    response_model=list[SelectedFolderResponse],
+    summary="Replace individually picked Google Docs",
+)
+def put_picked_google_docs(
+    picks: PickedDocumentsRequest,
+    session: Annotated[Session, Depends(get_session)],
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> list[SelectedFolderResponse]:
+    pairs = [(document.id, document.name) for document in picks.documents]
+    if len(pairs) != len({file_id for file_id, _name in pairs}):
+        raise HTTPException(status_code=422, detail="Picked Docs must be unique")
+    if find_live_sync_run(session, connection.user_id) is not None:
+        # Same reason as folders: the running sync would undo the full-sync reset.
+        raise HTTPException(
+            status_code=409, detail="Wait for the running sync to finish, then change Docs"
+        )
+    # Not checked against Drive here: sync indexes a pick only if it is a Doc you own.
+    return [
+        SelectedFolderResponse(id=pick.google_file_id, name=pick.name)
+        for pick in replace_picked_documents(session, connection.user_id, pairs)
+    ]

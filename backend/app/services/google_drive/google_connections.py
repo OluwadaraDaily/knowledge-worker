@@ -19,6 +19,7 @@ from app.integrations.google.interfaces import (
     GoogleDriveChangeTokenReader,
     GoogleDriveFile,
     GoogleDriveFileLister,
+    GoogleDriveFilePage,
     GoogleDriveFolder,
     GoogleDriveFolderLister,
     GoogleDriveVerifier,
@@ -176,18 +177,59 @@ def list_all_google_drive_folders(
 FOLDER_QUERY_BATCH_SIZE = 50
 
 
-@dataclass(slots=True)
-class _BatchListing:
-    files: list[GoogleDriveFile]
-    other_files: int = 0
-    error: GoogleApiError | None = None
+def _run_in_parallel_with_google_access_token[ItemT, ResultT](
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    items: Sequence[ItemT],
+    work: Callable[[str, ItemT], ResultT],
+) -> list[ResultT | GoogleApiError]:
+    """Run network-only work per item at once; each result or its Google error, in order.
+
+    The token is read (and refreshed) on this thread only, since a refresh writes to the
+    database. Like single requests, items refused for authentication are retried once
+    with a refreshed token.
+    """
+
+    def run(access_token: str, pending: Sequence[ItemT]) -> list[ResultT | GoogleApiError]:
+        def attempt(item: ItemT) -> ResultT | GoogleApiError:
+            try:
+                return work(access_token, item)
+            except GoogleApiError as error:
+                return error
+
+        workers = max(1, min(len(pending), settings.sync_concurrency))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            return list(executor.map(attempt, pending))
+
+    if not items:
+        return []
+    results = run(get_valid_google_access_token(session, settings, connection), items)
+    expired = [
+        index
+        for index, result in enumerate(results)
+        if isinstance(result, GoogleApiError) and result.kind == "authentication"
+    ]
+    if expired:
+        retried = run(
+            refresh_google_access_token(session, settings, connection),
+            [items[index] for index in expired],
+        )
+        for index, result in zip(expired, retried, strict=True):
+            results[index] = result
+    return results
+
+
+# A listing's files, and the error that stopped it early (None when it finished).
+_Listing = tuple[GoogleDriveFilePage, GoogleApiError | None]
 
 
 def _list_batch(
     client: GoogleDriveFileLister, access_token: str, folder_ids: Sequence[str], page_size: int
-) -> _BatchListing:
-    """Every page for one batch of folders; network only, so safe in a worker thread."""
-    listing = _BatchListing(files=[])
+) -> _Listing:
+    """Every page for one batch of folders, merged; keeps earlier pages if a later one fails."""
+    files: list[GoogleDriveFile] = []
+    other_files = 0
     page_token: str | None = None
     seen_page_tokens: set[str] = set()
     try:
@@ -195,10 +237,10 @@ def _list_batch(
             page = client.list_documents(
                 access_token, folder_ids, page_token=page_token, page_size=page_size
             )
-            listing.files.extend(page.files)
-            listing.other_files += page.other_files
+            files.extend(page.files)
+            other_files += page.other_files
             if page.next_page_token is None:
-                return listing
+                return GoogleDriveFilePage(tuple(files), None, other_files), None
             if page.next_page_token in seen_page_tokens:
                 raise GoogleApiError(
                     "Google Drive returned a non-advancing document page token", kind="malformed"
@@ -206,8 +248,40 @@ def _list_batch(
             seen_page_tokens.add(page.next_page_token)
             page_token = page.next_page_token
     except GoogleApiError as error:
-        listing.error = error
-        return listing
+        if not files or error.kind == "authentication":
+            raise  # nothing to keep, or the caller retries with a refreshed token
+        return GoogleDriveFilePage(tuple(files), None, other_files), error
+
+
+def _documents_result(
+    results: Sequence[_Listing | GoogleApiError],
+) -> GoogleDriveDocumentsResult:
+    """Merge parallel listings; any failure leaves the result incomplete (or raises)."""
+    pages = [result[0] for result in results if not isinstance(result, GoogleApiError)]
+    errors = [
+        error
+        for result in results
+        for error in ((result,) if isinstance(result, GoogleApiError) else (result[1],))
+        if error is not None
+    ]
+    files: list[GoogleDriveFile] = []
+    seen_file_ids: set[str] = set()
+    for page in pages:
+        for file in page.files:
+            if file.id not in seen_file_ids:
+                seen_file_ids.add(file.id)
+                files.append(file)
+    other_files = sum(page.other_files for page in pages)
+    if not errors:
+        return GoogleDriveDocumentsResult(tuple(files), complete=True, other_files=other_files)
+    if not files or any(error.kind == "authentication" for error in errors):
+        raise errors[0]
+    return GoogleDriveDocumentsResult(
+        tuple(files),
+        complete=False,
+        warning="Document discovery stopped before every page could be loaded",
+        other_files=other_files,
+    )
 
 
 def list_google_drive_documents_with_status(
@@ -219,59 +293,44 @@ def list_google_drive_documents_with_status(
     page_size: int = 1000,
     drive_client: GoogleDriveFileLister | None = None,
 ) -> GoogleDriveDocumentsResult:
-    """List owned Docs directly inside the folders; report failures after a partial result.
-
-    Folder batches are listed at the same time. The token is read (and refreshed) on this
-    thread only, since a refresh writes to the database.
-    """
+    """List owned Docs directly inside the folders, batches at once; report partial results."""
     client = drive_client if drive_client is not None else GoogleDriveClient()
     batches = [
         folder_ids[start : start + FOLDER_QUERY_BATCH_SIZE]
         for start in range(0, len(folder_ids), FOLDER_QUERY_BATCH_SIZE)
     ]
-
-    def list_all(access_token: str, pending: list[Sequence[str]]) -> list[_BatchListing]:
-        workers = max(1, min(len(pending), settings.sync_concurrency))
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            return list(
-                executor.map(
-                    lambda batch: _list_batch(client, access_token, batch, page_size), pending
-                )
-            )
-
-    listings = list_all(get_valid_google_access_token(session, settings, connection), batches)
-    expired = [
-        index
-        for index, listing in enumerate(listings)
-        if listing.error is not None and listing.error.kind == "authentication"
-    ]
-    if expired:
-        # Same rule as single requests: refresh once, then retry only those batches.
-        retried = list_all(
-            refresh_google_access_token(session, settings, connection),
-            [batches[index] for index in expired],
+    return _documents_result(
+        _run_in_parallel_with_google_access_token(
+            session,
+            settings,
+            connection,
+            batches,
+            lambda access_token, batch: _list_batch(client, access_token, batch, page_size),
         )
-        for index, listing in zip(expired, retried, strict=True):
-            listings[index] = listing
+    )
 
-    files: list[GoogleDriveFile] = []
-    seen_file_ids: set[str] = set()
-    for listing in listings:
-        for file in listing.files:
-            if file.id not in seen_file_ids:
-                seen_file_ids.add(file.id)
-                files.append(file)
-    other_files = sum(listing.other_files for listing in listings)
-    errors = [listing.error for listing in listings if listing.error is not None]
-    if not errors:
-        return GoogleDriveDocumentsResult(tuple(files), complete=True, other_files=other_files)
-    if not files or any(error.kind == "authentication" for error in errors):
-        raise errors[0]
-    return GoogleDriveDocumentsResult(
-        tuple(files),
-        complete=False,
-        warning="Document discovery stopped before every page could be loaded",
-        other_files=other_files,
+
+def fetch_picked_google_docs(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    file_ids: Sequence[str],
+) -> GoogleDriveDocumentsResult:
+    """Metadata of individually picked Docs, fetched at once.
+
+    Picks that are gone, binned, not owned or not Docs are left out.
+    """
+    client = GoogleDriveClient()
+    results = _run_in_parallel_with_google_access_token(
+        session, settings, connection, file_ids, client.get_document_metadata
+    )
+    return _documents_result(
+        [
+            result
+            if isinstance(result, GoogleApiError)
+            else (GoogleDriveFilePage(() if result is None else (result,), None), None)
+            for result in results
+        ]
     )
 
 

@@ -8,6 +8,7 @@ from .embedding_method import EmbeddingMethod
 from .google_connection import GoogleConnection
 from .indexed_folder import IndexedFolder
 from .oauth_state import OAuthState
+from .picked_document import PickedDocument
 from .processing_plan import ProcessingPlan
 from .sync_run import SyncRun
 from .sync_run_failure import SyncRunFailure
@@ -25,6 +26,7 @@ __all__ = [
     "GoogleConnection",
     "IndexedFolder",
     "OAuthState",
+    "PickedDocument",
     "ProcessingPlan",
     "SyncRun",
     "SyncRunFailure",

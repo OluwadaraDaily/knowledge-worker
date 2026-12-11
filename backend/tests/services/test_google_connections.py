@@ -590,3 +590,36 @@ def test_listing_raises_when_nothing_loaded_or_access_is_still_refused(
 ) -> None:
     with pytest.raises(GoogleApiError):
         _list_with(monkeypatch, FailingBatchClient(failures), [])
+
+
+def test_picked_docs_are_fetched_and_unusable_ones_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def metadata(_self: object, _token: str, file_id: str) -> GoogleDriveFile | None:
+        if file_id == "broken":
+            raise GoogleApiError("Google API request failed", kind="transient")
+        return None if file_id == "gone" else _doc(file_id)
+
+    monkeypatch.setattr(
+        google_connections_module, "get_valid_google_access_token", lambda *_args: "token"
+    )
+    monkeypatch.setattr(
+        google_connections_module.GoogleDriveClient, "get_document_metadata", metadata
+    )
+    connection = GoogleConnection(
+        user_id=UUID(int=0), google_account_id="google-id", email="u@example.com", scopes=[]
+    )
+
+    def fetch(file_ids: list[str]) -> google_connections_module.GoogleDriveDocumentsResult:
+        return google_connections_module.fetch_picked_google_docs(
+            cast(Session, FakeSession()), Settings(), connection, file_ids
+        )
+
+    fine = fetch(["doc-1", "gone", "doc-2"])
+    broken = fetch(["doc-1", "broken"])
+
+    assert sorted(file.id for file in fine.files) == ["doc-1", "doc-2"]
+    assert fine.complete is True
+    # A pick that could not be read leaves the listing incomplete, so nothing is removed.
+    assert [file.id for file in broken.files] == ["doc-1"]
+    assert broken.complete is False

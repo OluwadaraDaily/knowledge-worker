@@ -6,16 +6,13 @@ inside a transaction that is always rolled back.
 """
 
 import json
-import os
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import delete, func, inspect, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.routes.evaluations import get_plans, get_run
@@ -26,7 +23,6 @@ from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.document_content import DocumentContent
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.user import User
-from app.db.session import get_test_engine
 from app.integrations.google.interfaces import GoogleDriveFile
 from app.services.document_processing.chunking import HeadingAwareChunker, chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
@@ -61,36 +57,6 @@ class TopicProvider:
         return tuple(
             (1.0, 0.0, 0.0) if "mars" in text.lower() else (0.0, 1.0, 0.0) for text in texts
         )
-
-
-def _skip_or_fail(reason: str) -> None:
-    if os.environ.get("CI"):
-        pytest.fail(reason)
-    pytest.skip(reason)
-
-
-@pytest.fixture
-def session() -> Iterator[Session]:
-    try:
-        engine = get_test_engine()
-        connection = engine.connect()
-    except (RuntimeError, OperationalError):
-        _skip_or_fail("Isolated test database is not configured or not reachable")
-    transaction = connection.begin()
-    if not inspect(connection).has_table("chunks"):
-        transaction.rollback()
-        connection.close()
-        engine.dispose()
-        _skip_or_fail("Isolated test database is not migrated")
-
-    db_session = Session(bind=connection, join_transaction_mode="create_savepoint")
-    try:
-        yield db_session
-    finally:
-        db_session.close()
-        transaction.rollback()
-        connection.close()
-        engine.dispose()
 
 
 def _indexed_document(session: Session) -> tuple[User, ProcessingPlan]:

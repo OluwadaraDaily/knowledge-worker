@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -443,3 +444,79 @@ def test_my_drive_can_be_saved_alone_or_with_folders_inside_it(
 
     assert response.status_code == 200
     assert sorted(response.json(), key=lambda folder: folder["id"]) == saved
+
+
+@pytest.mark.parametrize(
+    ("documents", "status_code"),
+    [
+        ([{"id": "doc/../../x", "name": "Bad"}], 422),  # ids go into a Drive URL path
+        ([{"id": "doc-1", "name": "A"}, {"id": "doc-1", "name": "A"}], 422),
+        ([{"id": "doc-1", "name": "A"}], 200),
+    ],
+)
+def test_picked_docs_are_validated_before_saving(
+    monkeypatch: pytest.MonkeyPatch, documents: list[dict[str, str]], status_code: int
+) -> None:
+    app = create_app()
+    connection = GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+    app.dependency_overrides[get_session] = lambda: SelectedFolderSession(connection, [])
+    saved: list[object] = []
+
+    def replace(_session: object, _user_id: object, pairs: list[tuple[str, str]]) -> list[object]:
+        saved.append(pairs)
+        return [SimpleNamespace(google_file_id=file_id, name=name) for file_id, name in pairs]
+
+    monkeypatch.setattr(google_drive_module, "replace_picked_documents", replace)
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set("google_connection_id", str(connection.id))
+            response = test_client.put(
+                "/api/v1/drive/documents/picked", json={"documents": documents}
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == status_code
+    if status_code == 200:
+        assert response.json() == [{"id": "doc-1", "name": "A"}]
+    else:
+        assert saved == []
+
+
+def test_picked_docs_cannot_change_while_a_sync_is_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app()
+    connection = GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+    app.dependency_overrides[get_session] = lambda: SelectedFolderSession(connection, [])
+    monkeypatch.setattr(google_drive_module, "find_live_sync_run", lambda *_args: object())
+
+    def must_not_save(*_args: object) -> None:
+        raise AssertionError("a running sync must block changes")
+
+    monkeypatch.setattr(google_drive_module, "replace_picked_documents", must_not_save)
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set("google_connection_id", str(connection.id))
+            response = test_client.put(
+                "/api/v1/drive/documents/picked",
+                json={"documents": [{"id": "doc-1", "name": "A"}]},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 409

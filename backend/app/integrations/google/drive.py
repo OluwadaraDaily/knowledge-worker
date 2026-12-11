@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime
+from urllib.parse import quote
 
 from app.integrations.google.client import GoogleApiClient, GoogleApiError
 from app.integrations.google.interfaces import (
@@ -30,10 +31,10 @@ GOOGLE_DRIVE_FOLDER_FILES_QUERY = (
     + GOOGLE_DRIVE_FOLDER_MIME_TYPE
     + "' and trashed = false and 'me' in owners"
 )
-GOOGLE_DRIVE_DOCUMENT_FIELDS = (
-    "nextPageToken,files(id,name,mimeType,parents,ownedByMe,trashed,"
-    "createdTime,modifiedTime,version,webViewLink)"
+GOOGLE_DRIVE_FILE_FIELDS = (
+    "id,name,mimeType,parents,ownedByMe,trashed,createdTime,modifiedTime,version,webViewLink"
 )
+GOOGLE_DRIVE_DOCUMENT_FIELDS = f"nextPageToken,files({GOOGLE_DRIVE_FILE_FIELDS})"
 
 
 class GoogleDriveClient:
@@ -48,6 +49,28 @@ class GoogleDriveClient:
             GOOGLE_DRIVE_ABOUT_URL,
             params={"fields": "user"},
         )
+
+    def get_document_metadata(self, access_token: str, file_id: str) -> GoogleDriveFile | None:
+        """One Doc's metadata; None when it is gone, not a Doc, not owned, or binned."""
+        if not file_id:
+            raise ValueError("file_id must not be empty")
+        try:
+            payload = self._api_client.get_json(
+                access_token,
+                f"{GOOGLE_DRIVE_FILES_URL}/{quote(file_id, safe='')}",
+                params={"fields": GOOGLE_DRIVE_FILE_FIELDS},
+            )
+        except GoogleApiError as error:
+            if error.status_code == 404:  # deleted, or no longer shared with this account
+                return None
+            raise
+        if not isinstance(payload, dict):
+            raise GoogleApiError(
+                "Google Drive returned invalid document metadata", kind="malformed"
+            )
+        if payload.get("mimeType") != GOOGLE_DOC_MIME_TYPE:
+            return None
+        return _parse_document_file(payload)
 
     def get_root_folder_id(self, access_token: str) -> str:
         """The id of the user's My Drive, the parent of everything not in a folder."""
