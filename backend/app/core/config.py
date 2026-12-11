@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=1536, gt=0)
     chat_model: str = "gpt-4.1"
+    # Docs downloaded and embedded at once during a sync; 1 processes them one by one.
+    sync_concurrency: int = Field(default=4, ge=1, le=16)
     # Private evaluation datasets and saved runs (git-ignored); read by the evals API.
     evals_dir: Path = BACKEND_DIR / "evals"
     # Empty disables file logging (tests do this); console logging is always on.

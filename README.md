@@ -126,11 +126,12 @@ For a deployed instance, add its frontend origin and backend callback URI to the
 
 Every setting lives in `.env`, and [`.env.example`](.env.example) lists them all. The ones you're most likely to change:
 
-| Setting                                    | Default                           | Notes                                                          |
-| ------------------------------------------ | --------------------------------- | -------------------------------------------------------------- |
-| `CHAT_MODEL`                               | `gpt-4.1`                         | Smaller models answered from unrelated Docs in testing.        |
-| `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | Changing them requires re-indexing with a new processing plan. |
-| `TOKEN_ENCRYPTION_KEY`                     | none                              | Accepts a comma-separated list, for key rotation.              |
+| Setting                                    | Default                           | Notes                                                                                         |
+| ------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------- |
+| `CHAT_MODEL`                               | `gpt-4.1`                         | Smaller models answered from unrelated Docs in testing.                                       |
+| `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | Changing them requires re-indexing with a new processing plan.                                |
+| `TOKEN_ENCRYPTION_KEY`                     | none                              | Accepts a comma-separated list, for key rotation.                                             |
+| `SYNC_CONCURRENCY`                         | `4`                               | Docs downloaded and embedded at once during a sync (1–16). Lower it if syncs hit rate limits. |
 
 To rotate the token key:
 

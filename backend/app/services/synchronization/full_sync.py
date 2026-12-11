@@ -1,6 +1,7 @@
 import logging
 import sys
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, cast
@@ -21,9 +22,10 @@ from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.sync_state import SyncState
 from app.db.models.user import User
 from app.integrations.google.client import GoogleApiError
+from app.integrations.google.docs import GoogleDocsClient
 from app.integrations.google.interfaces import GoogleDriveFile
 from app.integrations.openai.client import OpenAIError
-from app.services.auth.credentials import GoogleCredentialError
+from app.services.auth.credentials import GoogleCredentialError, get_valid_google_access_token
 from app.services.document_processing.chunking import FixedTokenChunker, HeadingAwareChunker
 from app.services.document_processing.chunking import chunker_for as _chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
@@ -41,6 +43,12 @@ from app.services.google_drive.google_connections import (
     list_all_google_drive_folders,
 )
 from app.services.ingestion.document_ingestion import ingest_google_document
+from app.services.synchronization.prefetch import (
+    PrefetchedDocs,
+    PrefetchedDocument,
+    PrefetchedEmbeddings,
+    prefetch_document,
+)
 
 INITIAL_SYNC: Final = "initial"
 INCREMENTAL_SYNC: Final = "incremental"
@@ -246,6 +254,7 @@ def _sync_document(
     processing_plan: ProcessingPlan,
     chunker: FixedTokenChunker | HeadingAwareChunker,
     provider: EmbeddingProvider,
+    prefetched: PrefetchedDocument | None = None,
 ) -> DocumentSyncResult:
     """Ingest and index one discovered document, returning safe progress data."""
     unchanged = _unchanged_indexed_document(
@@ -262,17 +271,21 @@ def _sync_document(
 
     ingested = False
     try:
-        ingestion = ingest_google_document(
-            session,
-            settings,
-            connection,
-            drive_file,
-            tuple(
-                folder_names[parent_id]
-                for parent_id in drive_file.parents
-                if parent_id in folder_names
-            ),
+        folders = tuple(
+            folder_names[parent_id] for parent_id in drive_file.parents if parent_id in folder_names
         )
+        if prefetched is None:
+            ingestion = ingest_google_document(session, settings, connection, drive_file, folders)
+        else:
+            ingestion = ingest_google_document(
+                session,
+                settings,
+                connection,
+                drive_file,
+                folders,
+                docs_client=PrefetchedDocs(prefetched.document),
+            )
+            provider = PrefetchedEmbeddings(provider, prefetched.vectors)
         if ingestion.status == "failed":
             # Log the Drive id, never the title: Doc titles are private metadata.
             logger.warning("Document %s failed ingestion: %s", drive_file.id, ingestion.error_kind)
@@ -618,7 +631,104 @@ def _process_documents(
     processing_plan = get_active_processing_plan(session)
     chunker = _chunker_for(processing_plan.chunking_method)
     folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
-    for index, drive_file in enumerate(files):
+    workers = settings.sync_concurrency
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        prefetches = _prefetches(
+            session, settings, connection, provider, chunker, processing_plan, files, executor
+        )
+        try:
+            return _process_in_order(
+                session,
+                settings,
+                connection,
+                provider,
+                run,
+                files,
+                folder_names,
+                processing_plan,
+                chunker,
+                prefetches,
+            )
+        finally:
+            # After an early stop, downloads not yet started are dropped.
+            executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _prefetches(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    provider: EmbeddingProvider,
+    chunker: FixedTokenChunker | HeadingAwareChunker,
+    processing_plan: ProcessingPlan,
+    files: Sequence[GoogleDriveFile],
+    executor: ThreadPoolExecutor,
+) -> Iterator[Future[PrefetchedDocument] | None]:
+    """Yield, per file in order, its prefetch future (None for unchanged Docs).
+
+    Keeps at most twice the worker count of downloads ahead of the sync loop, so memory
+    stays bounded and an early stop wastes little work.
+    """
+    if settings.sync_concurrency <= 1:
+        yield from (None for _file in files)
+        return
+    docs_client = GoogleDocsClient()
+    # Unchanged Docs are skipped by the loop; prefetching them would pay for embeddings.
+    needed = [
+        file
+        for file in files
+        if _unchanged_indexed_document(session, connection.user_id, file, processing_plan) is None
+    ]
+    ahead: dict[str, Future[PrefetchedDocument]] = {}
+    queue = iter(needed)
+
+    def submit_next() -> None:
+        file = next(queue, None)
+        if file is None:
+            return
+        try:
+            # On this thread: the token refresh may write to the database.
+            token = get_valid_google_access_token(session, settings, connection)
+        except Exception:
+            logger.warning("Could not get a Google token for prefetching; continuing one by one")
+            return
+        ahead[file.id] = executor.submit(
+            prefetch_document, docs_client, provider, chunker, token, file.id
+        )
+
+    for _slot in range(2 * settings.sync_concurrency):
+        submit_next()
+    for file in files:
+        future = ahead.pop(file.id, None)
+        if future is not None:
+            submit_next()
+        yield future
+
+
+def _process_in_order(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    provider: EmbeddingProvider,
+    run: SyncRun,
+    files: Sequence[GoogleDriveFile],
+    folder_names: dict[str, str],
+    processing_plan: ProcessingPlan,
+    chunker: FixedTokenChunker | HeadingAwareChunker,
+    prefetches: Iterator[Future[PrefetchedDocument] | None],
+) -> str | None:
+    for index, (drive_file, future) in enumerate(zip(files, prefetches, strict=True)):
+        prefetched = None
+        if future is not None:
+            try:
+                prefetched = future.result()
+            except Exception as error:
+                # The normal path below repeats the calls and reports the failure properly.
+                logger.info(
+                    "Prefetch of document %s failed (%s); retrying in order",
+                    drive_file.id,
+                    type(error).__name__,
+                )
         result = _sync_document(
             session,
             settings,
@@ -628,6 +738,7 @@ def _process_documents(
             processing_plan,
             chunker,
             provider,
+            prefetched,
         )
         if result.ingested:
             run.documents_ingested += 1

@@ -47,12 +47,12 @@ Sources shows the last run:
 - **Unchanged:** Docs skipped because their text hadn't changed.
 - **Failed:** Docs that couldn't be processed. Expand the list to see each one with a plain-language reason and a link to the Doc. The next sync retries them.
 
-| Message                                            | Meaning                                             | What to do                                           |
-| -------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------- |
-| "Sync paused because too many requests were sent…" | Google or OpenAI rate limit. The run stopped early. | Sync again in a few minutes. Finished Docs are kept. |
-| "The OpenAI account has no remaining credit…"      | OpenAI billing                                      | Add credit or raise the spending limit, then sync.   |
-| Asked to reconnect Google                          | The Google token was revoked or expired             | **Settings → Reconnect**                             |
-| "Google is temporarily unavailable…"               | A temporary Google outage                           | Sync again in a few minutes. No reconnect needed.    |
+| Message                                            | Meaning                                             | What to do                                                                                                      |
+| -------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| "Sync paused because too many requests were sent…" | Google or OpenAI rate limit. The run stopped early. | Sync again in a few minutes. Finished Docs are kept. If it keeps happening, lower `SYNC_CONCURRENCY` in `.env`. |
+| "The OpenAI account has no remaining credit…"      | OpenAI billing                                      | Add credit or raise the spending limit, then sync.                                                              |
+| Asked to reconnect Google                          | The Google token was revoked or expired             | **Settings → Reconnect**                                                                                        |
+| "Google is temporarily unavailable…"               | A temporary Google outage                           | Sync again in a few minutes. No reconnect needed.                                                               |
 
 ## Disconnecting and deleting
 

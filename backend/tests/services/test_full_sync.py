@@ -21,6 +21,7 @@ from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.sync_state import SyncState
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import (
+    GoogleDocsDocument,
     GoogleDriveChange,
     GoogleDriveFile,
     GoogleDriveFolder,
@@ -39,6 +40,7 @@ from app.services.synchronization.full_sync import (
     create_sync_run,
     run_initial_sync,
 )
+from app.services.synchronization.prefetch import PrefetchedDocument
 
 
 class FakeSession:
@@ -75,6 +77,8 @@ def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
     monkeypatch.setattr(full_sync, "count_unsupported_files", lambda *_args: 0)
     monkeypatch.setattr(full_sync, "list_all_google_drive_folders", lambda *_args: ())
+    # Settings() reads the environment: process one by one unless a test opts in.
+    monkeypatch.setenv("SYNC_CONCURRENCY", "1")
 
 
 class FakeProvider:
@@ -958,3 +962,124 @@ def test_sync_asks_to_reconnect_when_google_access_has_lapsed(
     assert result.status == FAILED
     assert result.error_message == full_sync.RECONNECT_MESSAGE
     assert state.change_page_token == "old"
+
+
+def _prefetch_setup(
+    monkeypatch: pytest.MonkeyPatch,
+    files: tuple[GoogleDriveFile, ...],
+    *,
+    unchanged: set[str] = frozenset(),  # type: ignore[assignment]
+    prefetch_fails: set[str] = frozenset(),  # type: ignore[assignment]
+    stop_at: str | None = None,
+) -> tuple[list[str], dict[str, object]]:
+    prefetched_ids: list[str] = []
+    handed_over: dict[str, object] = {}
+
+    def prefetch(*args: object) -> PrefetchedDocument:
+        document_id = cast(str, args[-1])
+        prefetched_ids.append(document_id)
+        if document_id in prefetch_fails:
+            raise GoogleApiError("Google API request failed", kind="transient")
+        return PrefetchedDocument(
+            GoogleDocsDocument(document_id=document_id, title="t", body_content=()), {}
+        )
+
+    def sync_document(*args: object) -> full_sync.DocumentSyncResult:
+        drive_file = cast(GoogleDriveFile, args[3])
+        handed_over[drive_file.id] = args[8]
+        if drive_file.id == stop_at:
+            return full_sync.DocumentSyncResult("failed", reason="embedding_rate_limit")
+        return full_sync.DocumentSyncResult("indexed", ingested=True)
+
+    monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
+    monkeypatch.setattr(full_sync, "_chunker_for", lambda _plan: object())
+    monkeypatch.setattr(
+        full_sync,
+        "_unchanged_indexed_document",
+        lambda _session, _user, file, _plan: object() if file.id in unchanged else None,
+    )
+    monkeypatch.setattr(full_sync, "get_valid_google_access_token", lambda *_args: "token")
+    monkeypatch.setattr(full_sync, "prefetch_document", prefetch)
+    monkeypatch.setattr(full_sync, "_sync_document", sync_document)
+    return prefetched_ids, handed_over
+
+
+def _process(files: tuple[GoogleDriveFile, ...], workers: int = 4) -> tuple[str | None, SyncRun]:
+    connection = _connection()
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_failed=0,
+    )
+    message = full_sync._process_documents(
+        cast(Session, FakeSession([])),
+        Settings(sync_concurrency=workers),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        files,
+        [],
+    )
+    return message, run
+
+
+def test_sync_prefetches_changed_docs_in_parallel_and_hands_results_over_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = tuple(_file(f"doc-{number}") for number in range(12))
+    prefetched_ids, handed_over = _prefetch_setup(monkeypatch, files, unchanged={"doc-3"})
+
+    message, run = _process(files)
+
+    assert message is None
+    assert run.documents_indexed == 12
+    # Unchanged Docs are never downloaded or embedded again.
+    assert sorted(prefetched_ids) == sorted(f.id for f in files if f.id != "doc-3")
+    assert list(handed_over) == [f.id for f in files]
+    assert handed_over["doc-3"] is None
+    assert cast(PrefetchedDocument, handed_over["doc-0"]).document.document_id == "doc-0"
+
+
+def test_a_failed_prefetch_falls_back_to_the_normal_path_for_that_doc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = (_file("doc-1"), _file("doc-2"))
+    _prefetched, handed_over = _prefetch_setup(monkeypatch, files, prefetch_fails={"doc-1"})
+
+    message, run = _process(files)
+
+    assert message is None
+    assert run.documents_indexed == 2
+    assert handed_over["doc-1"] is None
+    assert handed_over["doc-2"] is not None
+
+
+def test_parallel_sync_still_stops_at_a_rate_limit_and_skips_later_prefetches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = tuple(_file(f"doc-{number}") for number in range(30))
+    prefetched_ids, handed_over = _prefetch_setup(monkeypatch, files, stop_at="doc-1")
+
+    message, run = _process(files, workers=2)
+
+    assert message == full_sync.STOP_MESSAGES["embedding_rate_limit"]
+    assert list(handed_over) == ["doc-0", "doc-1"]
+    assert run.documents_failed == 1
+    # At most a bounded window was fetched ahead, not all 30 Docs.
+    assert len(prefetched_ids) <= 2 + 2 * 2
+
+
+def test_one_worker_processes_docs_one_by_one_without_prefetching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = (_file("doc-1"), _file("doc-2"))
+    prefetched_ids, handed_over = _prefetch_setup(monkeypatch, files)
+
+    _message, run = _process(files, workers=1)
+
+    assert prefetched_ids == []
+    assert run.documents_indexed == 2
+    assert handed_over == {"doc-1": None, "doc-2": None}

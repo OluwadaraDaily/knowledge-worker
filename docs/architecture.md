@@ -91,6 +91,7 @@ flowchart TD
 
 - **Scope:** native Google Docs you own, anywhere under a selected folder, shared or not. Other file types are counted and reported as skipped.
 - **Changing folders** clears the bookmark, so the next sync is a full one.
+- **Speed:** an empty change feed finishes without listing Drive. Otherwise up to `SYNC_CONCURRENCY` Docs (default 4) are downloaded, chunked and embedded at once in worker threads, while saving stays on one thread in Drive order.
 - **Failures** are recorded per Doc, with stage `ingestion` or `indexing` and a reason code, and shown in Sources. A rate limit or an out-of-credit error stops the run early with a plain message.
 - **Credentials:** an expired or revoked token asks the user to reconnect. A Google outage doesn't.
 
