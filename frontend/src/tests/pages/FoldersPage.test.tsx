@@ -22,44 +22,77 @@ const folderTree = [
   { id: 'projects', name: 'Projects', children: [] },
 ]
 
+const ownedDocs = [
+  {
+    id: 'doc-plan',
+    name: 'Launch plan',
+    modified_at: '2026-12-01T10:00:00Z',
+    path: ['Research', 'Notes'],
+    folder_ids: ['notes', 'research'],
+    in_my_drive: false,
+  },
+  {
+    id: 'doc-loose',
+    name: 'Loose ideas',
+    modified_at: '2026-11-20T10:00:00Z',
+    path: [],
+    folder_ids: ['my-drive'],
+    in_my_drive: true,
+  },
+]
+
 type Reply = { status: number; body?: unknown }
 
 function stubApi({
   tree = { status: 200, body: folderTree },
   selected = { status: 200, body: [] },
   save = { status: 200, body: [] },
+  documents = { status: 200, body: ownedDocs },
+  picks = { status: 200, body: [] },
 }: {
   tree?: Reply
   selected?: Reply
   save?: Reply | ((body: string) => Reply)
+  documents?: Reply
+  picks?: Reply
 }) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const path = url.replace(/^.*\/api\/v1/, '')
     const reply: Reply =
-      init?.method === 'PUT'
-        ? typeof save === 'function'
-          ? save(String(init.body))
-          : save
-        : init?.method === 'POST' && path === '/drive/sync'
-          ? {
-              status: 202,
-              body: {
-                id: 'run-1',
-                status: 'pending',
-                documents_discovered: 0,
-                documents_indexed: 0,
-                documents_skipped: 0,
-                documents_failed: 0,
-                started_at: null,
-                completed_at: null,
-                error_message: null,
-              },
-            }
-          : path === '/drive/sync/runs/latest'
-            ? { status: 404 }
-            : path.startsWith('/drive/folders/tree')
-              ? tree
-              : selected
+      init?.method === 'PUT' && path === '/drive/documents/picked'
+        ? {
+            status: 200,
+            body: (JSON.parse(String(init.body)) as { documents: unknown[] })
+              .documents,
+          }
+        : init?.method === 'PUT'
+          ? typeof save === 'function'
+            ? save(String(init.body))
+            : save
+          : init?.method === 'POST' && path === '/drive/sync'
+            ? {
+                status: 202,
+                body: {
+                  id: 'run-1',
+                  status: 'pending',
+                  documents_discovered: 0,
+                  documents_indexed: 0,
+                  documents_skipped: 0,
+                  documents_failed: 0,
+                  started_at: null,
+                  completed_at: null,
+                  error_message: null,
+                },
+              }
+            : path === '/drive/sync/runs/latest'
+              ? { status: 404 }
+              : path.startsWith('/drive/folders/tree')
+                ? tree
+                : path === '/drive/documents/picked'
+                  ? picks
+                  : path.startsWith('/drive/documents')
+                    ? documents
+                    : selected
     return Promise.resolve({
       ok: reply.status < 400,
       status: reply.status,
@@ -98,6 +131,88 @@ describe('FoldersPage', () => {
         '/drive/folders/tree?refresh=true',
       ])
     })
+  })
+
+  it('picks a Doc from the Docs tab and saves only the picks', async () => {
+    const fetchMock = stubApi({})
+    renderFolders()
+    await screen.findByRole('checkbox', { name: 'Research' })
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Docs' }))
+    fireEvent.click(
+      await screen.findByRole('checkbox', { name: 'Loose ideas' }),
+    )
+
+    expect(screen.getByText('0 folders selected · 1 Doc')).toBeVisible()
+    const chips = screen.getByRole('list', { name: 'Picked Docs' })
+    expect(within(chips).getByText('Loose ideas')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save and sync' }))
+
+    await waitFor(() => {
+      const puts = fetchMock.mock.calls.filter(
+        ([, init]) => init?.method === 'PUT',
+      )
+      // Folders did not change, so only the picks are saved.
+      expect(
+        puts.map(([url]) => String(url).replace(/^.*\/api\/v1/, '')),
+      ).toEqual(['/drive/documents/picked'])
+      expect(JSON.parse(String(puts[0]?.[1]?.body))).toEqual({
+        documents: [{ id: 'doc-loose', name: 'Loose ideas' }],
+      })
+    })
+  })
+
+  it('marks Docs inside a selected folder as included and finds Docs by folder', async () => {
+    stubApi({
+      selected: { status: 200, body: [{ id: 'research', name: 'Research' }] },
+    })
+    renderFolders()
+    await screen.findByText('1 folder selected · Saved')
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Docs' }))
+    const plan = await screen.findByRole('checkbox', { name: 'Launch plan' })
+    expect(plan).toBeChecked()
+    expect(plan).toBeDisabled()
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Docs' }), {
+      target: { value: 'notes' },
+    })
+    expect(screen.getByRole('checkbox', { name: 'Launch plan' })).toBeVisible()
+    expect(
+      screen.queryByRole('checkbox', { name: 'Loose ideas' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not list Docs until the Docs tab is opened', async () => {
+    const fetchMock = stubApi({})
+    renderFolders()
+    await screen.findByRole('checkbox', { name: 'Research' })
+
+    const listedDocs = () =>
+      fetchMock.mock.calls.some(
+        ([url]) =>
+          String(url)
+            .replace(/^.*\/api\/v1/, '')
+            .startsWith('/drive/documents?') ||
+          String(url).endsWith('/drive/documents'),
+      )
+    expect(listedDocs()).toBe(false)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Docs' }))
+    await screen.findByRole('checkbox', { name: 'Loose ideas' })
+    expect(listedDocs()).toBe(true)
+  })
+
+  it('shows a retry when the Docs cannot be loaded', async () => {
+    stubApi({ documents: { status: 500 } })
+    renderFolders()
+    await screen.findByRole('checkbox', { name: 'Research' })
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Docs' }))
+
+    expect(await screen.findByText('Could not load your Docs.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible()
   })
 
   it('selecting a parent includes its descendants', async () => {

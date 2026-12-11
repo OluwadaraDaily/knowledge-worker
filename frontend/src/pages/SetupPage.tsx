@@ -6,7 +6,11 @@ import { useState } from 'react'
 import { Wordmark } from '../components/layout/Wordmark'
 import { FolderPicker } from '../components/sources/FolderPicker'
 import { SyncPanel } from '../components/sources/SyncPanel'
-import { fetchSelectedFolders, isIndexed } from '../components/sources/api'
+import {
+  fetchPickedDocuments,
+  fetchSelectedFolders,
+  isIndexed,
+} from '../components/sources/api'
 import { useSync } from '../components/sources/useSync'
 import {
   CONNECTION_QUERY_KEY,
@@ -115,12 +119,20 @@ export function SetupPage() {
     enabled: connected,
     retry: false,
   })
+  const picks = useQuery({
+    queryKey: ['picked-documents'],
+    queryFn: fetchPickedDocuments,
+    enabled: connected,
+    retry: false,
+  })
   const { latestRun, sync, syncError } = useSync({ enabled: connected })
 
-  const hasFolders = (folders.data?.length ?? 0) > 0
+  // Folders or individually picked Docs: either is enough to sync.
+  const hasFolders =
+    (folders.data?.length ?? 0) > 0 || (picks.data?.length ?? 0) > 0
   const loading =
     connection.isPending ||
-    (connected && (folders.isPending || latestRun.isPending))
+    (connected && (folders.isPending || picks.isPending || latestRun.isPending))
   const current: Step = !connected ? 1 : !hasFolders || editingFolders ? 2 : 3
   const completed = (step: Step) =>
     step === 1 ? connected : step === 2 ? hasFolders : isIndexed(latestRun.data)
@@ -165,7 +177,9 @@ export function SetupPage() {
           saveLabel="Save and continue"
           onSaved={(saved) => {
             setProgressedThisVisit(true)
-            if (saved.length > 0) setEditingFolders(false)
+            if (saved.folders.length > 0 || saved.documents.length > 0) {
+              setEditingFolders(false)
+            }
           }}
         />
       </>

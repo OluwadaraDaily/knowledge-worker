@@ -585,6 +585,7 @@ def test_owned_docs_come_with_their_folder_path_and_ancestors(
     assert by_id["nested"]["in_my_drive"] is False
     assert by_id["loose"]["path"] == []
     assert by_id["loose"]["in_my_drive"] is True
+    assert by_id["loose"]["folder_ids"] == ["my-drive"]
     assert by_id["shared"]["folder_ids"] == []
     assert by_id["looping"]["folder_ids"] == ["loop-a", "loop-b"]
     assert refreshes == [False, True]

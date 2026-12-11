@@ -1,6 +1,18 @@
 import { API_BASE, ApiError } from '../../lib/api'
 
 export type SelectedFolder = { id: string; name: string }
+export type PickedDocument = { id: string; name: string }
+
+export type OwnedDocument = {
+  id: string
+  name: string
+  modified_at: string | null
+  /** Folder names from the top of My Drive down to the Doc's folder. */
+  path: string[]
+  /** Selections that already include the Doc: its folders, or My Drive. */
+  folder_ids: string[]
+  in_my_drive: boolean
+}
 
 export type SyncFailure = {
   google_file_id: string
@@ -58,6 +70,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchSelectedFolders() {
   return request<SelectedFolder[]>('/drive/folders/selected')
+}
+
+export function fetchPickedDocuments() {
+  return request<PickedDocument[]>('/drive/documents/picked')
+}
+
+/** Every Doc you own; refresh asks Drive again instead of the server's cache. */
+export function fetchOwnedDocuments(refresh: boolean) {
+  return request<OwnedDocument[]>(
+    '/drive/documents' + (refresh ? '?refresh=true' : ''),
+  )
 }
 
 /** The latest run, or null before the first sync. */

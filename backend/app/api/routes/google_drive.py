@@ -72,7 +72,8 @@ class OwnedDocumentResponse(BaseModel):
     modified_at: datetime | None
     # Folder names from the top of My Drive down to the Doc's folder.
     path: list[str]
-    # Every folder the Doc is inside, nearest first: a Doc is covered when any is selected.
+    # Selections that cover the Doc, nearest first: its folders, or My Drive for a Doc
+    # directly in it (selecting My Drive never covers Docs inside folders).
     folder_ids: list[str]
     # Directly in My Drive, outside any folder: covered when My Drive is selected.
     in_my_drive: bool
@@ -360,7 +361,7 @@ def get_owned_google_docs(
                 name=document.name,
                 modified_at=document.modified_at,
                 path=[folders[folder_id].name for folder_id in reversed(chain)],
-                folder_ids=chain,
+                folder_ids=chain or ([root_id] if root_id in document.parents else []),
                 in_my_drive=root_id in document.parents,
             )
         )
