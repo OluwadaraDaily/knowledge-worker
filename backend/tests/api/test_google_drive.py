@@ -112,11 +112,13 @@ def test_get_google_drive_folder_tree_returns_nested_nodes(
 
     assert response.status_code == 200
     assert response.json() == [
+        # My Drive comes first, without children: it covers only Docs directly in it.
+        {"id": "my-drive", "name": "My Drive (top level)", "children": []},
         {
             "id": "parent",
             "name": "Parent",
             "children": [{"id": "child", "name": "Child", "children": []}],
-        }
+        },
     ]
     assert refreshed.json() == response.json()
     # The Refresh button asks Drive again; opening the picker uses the cache.
@@ -397,3 +399,47 @@ def test_saving_a_folder_missing_from_the_cached_list_checks_drive_again(
     assert saved_new.json() == [{"id": "new", "name": "New"}]
     # The cache answers the first save; only the unknown folder triggers a fresh listing.
     assert refreshes == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "saved"),
+    [
+        # My Drive holds every folder, yet choosing it with one is not an ancestor conflict.
+        (
+            [{"id": "my-drive", "name": "anything"}, {"id": "top", "name": "Top"}],
+            [{"id": "my-drive", "name": "My Drive (top level)"}, {"id": "top", "name": "Top"}],
+        ),
+        (
+            [{"id": "my-drive", "name": "anything"}],
+            [{"id": "my-drive", "name": "My Drive (top level)"}],
+        ),
+    ],
+)
+def test_my_drive_can_be_saved_alone_or_with_folders_inside_it(
+    monkeypatch: pytest.MonkeyPatch, chosen: list[dict[str, str]], saved: list[dict[str, str]]
+) -> None:
+    app = create_app()
+    connection = GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+    session = SelectedFolderSession(connection, [])
+    app.dependency_overrides[get_session] = lambda: session
+    monkeypatch.setattr(
+        google_drive_module,
+        "cached_google_drive_folders",
+        lambda *_args, **_kwargs: (GoogleDriveFolder(id="top", name="Top", parents=("my-drive",)),),
+    )
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set("google_connection_id", str(connection.id))
+            response = test_client.put("/api/v1/drive/folders/selected", json={"folders": chosen})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert sorted(response.json(), key=lambda folder: folder["id"]) == saved

@@ -35,7 +35,10 @@ from app.services.google_drive.document_discovery import (
     discover_selected_google_docs,
     is_in_selected_folders,
 )
-from app.services.google_drive.folder_cache import cached_google_drive_folders
+from app.services.google_drive.folder_cache import (
+    cached_drive_root_id,
+    cached_google_drive_folders,
+)
 from app.services.google_drive.folder_selection import list_selected_folders
 from app.services.google_drive.google_connections import (
     fetch_drive_start_page_token,
@@ -418,8 +421,9 @@ def run_initial_sync(
         folder_parents = _folder_parents(
             session, settings, connection, selected_folder_ids, refresh=True
         )
+        root_id = _root_id(session, settings, connection, selected_folder_ids)
         discovery = discover_selected_google_docs(
-            session, settings, connection, selected_folder_ids, folder_parents
+            session, settings, connection, selected_folder_ids, folder_parents, root_id
         )
         run.documents_discovered = len(discovery.files)
         run.files_unsupported = discovery.other_files
@@ -449,7 +453,7 @@ def run_initial_sync(
             )
 
         rate_limited = _process_documents(
-            session, settings, connection, provider, run, discovery.files, selected_folders
+            session, settings, connection, provider, run, discovery.files, selected_folders, root_id
         )
 
         if rate_limited or run.documents_failed or not discovery.complete:
@@ -522,10 +526,13 @@ def run_incremental_sync(
             return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
         candidates = [file for file in latest.values() if file is not None]
         folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
+        root_id = _root_id(session, settings, connection, selected_folder_ids)
         if selected_folder_ids and (
             any(change.is_folder for change in changes)
             or any(
-                parent not in folder_parents and parent not in selected_folder_ids
+                parent not in folder_parents
+                and parent not in selected_folder_ids
+                and parent != root_id
                 for file in candidates
                 for parent in file.parents
             )
@@ -538,7 +545,7 @@ def run_incremental_sync(
         files = [
             file
             for file in candidates
-            if is_in_selected_folders(file, selected_folder_ids, folder_parents)
+            if is_in_selected_folders(file, selected_folder_ids, folder_parents, root_id)
         ]
         in_scope_ids = {file.id for file in files}
         # Leaves the index: Docs that were binned, deleted, or are no longer owned
@@ -563,7 +570,7 @@ def run_incremental_sync(
 
         rate_limited = (
             _process_documents(
-                session, settings, connection, provider, run, files, selected_folders
+                session, settings, connection, provider, run, files, selected_folders, root_id
             )
             if files
             else None
@@ -595,6 +602,18 @@ def _previous_unsupported_count(session: Session, run: SyncRun) -> int:
     return count or 0
 
 
+def _root_id(
+    session: Session,
+    settings: Settings,
+    connection: GoogleConnection,
+    selected_folder_ids: set[str],
+) -> str | None:
+    """My Drive's id (cached), needed to tell a selected My Drive from a folder tree."""
+    if not selected_folder_ids:
+        return None
+    return cached_drive_root_id(session, settings, connection)
+
+
 def _folder_parents(
     session: Session,
     settings: Settings,
@@ -620,6 +639,7 @@ def _process_documents(
     run: SyncRun,
     files: Sequence[GoogleDriveFile],
     selected_folders: Sequence[IndexedFolder],
+    root_id: str | None = None,
 ) -> str | None:
     """Ingest and index each file, committing run counters after every document.
 
@@ -628,7 +648,12 @@ def _process_documents(
     """
     processing_plan = get_active_processing_plan(session)
     chunker = _chunker_for(processing_plan.chunking_method)
-    folder_names = {folder.google_folder_id: folder.name for folder in selected_folders}
+    # My Drive's label is not a topic, so it is left out of the names used to classify.
+    folder_names = {
+        folder.google_folder_id: folder.name
+        for folder in selected_folders
+        if folder.google_folder_id != root_id
+    }
     workers = settings.sync_concurrency
     with ThreadPoolExecutor(max_workers=workers) as executor:
         prefetches = _prefetches(

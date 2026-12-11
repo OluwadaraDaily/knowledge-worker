@@ -16,7 +16,11 @@ from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.sync_run import SyncRun
 from app.db.session import get_engine, get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.google_drive.folder_cache import cached_google_drive_folders
+from app.services.google_drive.folder_cache import (
+    MY_DRIVE_NAME,
+    cached_drive_root_id,
+    cached_google_drive_folders,
+)
 from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
     build_google_folder_hierarchy,
@@ -181,11 +185,15 @@ def get_google_drive_folder_tree(
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
     refresh: bool = Query(default=False, description="List Drive again instead of the cache"),
 ) -> list[GoogleFolderTreeResponse]:
+    settings = get_settings()
     folder_tree = build_google_folder_hierarchy(
-        cached_google_drive_folders(session, get_settings(), connection, refresh=refresh)
+        cached_google_drive_folders(session, settings, connection, refresh=refresh)
     )
-
-    return [_folder_node_response(node) for node in folder_tree]
+    # First, as a folder without children: it covers only Docs directly in My Drive.
+    my_drive = GoogleFolderTreeResponse(
+        id=cached_drive_root_id(session, settings, connection), name=MY_DRIVE_NAME
+    )
+    return [my_drive, *(_folder_node_response(node) for node in folder_tree)]
 
 
 def _selected_folder_response(folder: IndexedFolder) -> SelectedFolderResponse:
@@ -229,7 +237,11 @@ def put_selected_google_drive_folders(
         raise HTTPException(
             status_code=409, detail="Wait for the running sync to finish, then change folders"
         )
-    selected_ids = [folder_id for folder_id, _name in folder_pairs]
+    root_id = cached_drive_root_id(session, get_settings(), connection)
+    # My Drive holds every folder, so it is validated apart from the folder tree;
+    # selecting it alongside any folder is allowed and covers only its direct Docs.
+    selected_ids = [folder_id for folder_id, _name in folder_pairs if folder_id != root_id]
+    my_drive = [(root_id, MY_DRIVE_NAME)] if len(selected_ids) < len(folder_pairs) else []
     try:
         try:
             validated_folders = validate_selected_folders(
@@ -246,6 +258,6 @@ def put_selected_google_drive_folders(
     selected_folders = replace_selected_folders(
         session,
         connection.user_id,
-        validated_folders,
+        my_drive + validated_folders,
     )
     return [_selected_folder_response(folder) for folder in selected_folders]

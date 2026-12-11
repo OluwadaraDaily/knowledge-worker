@@ -80,3 +80,25 @@ def test_a_failed_listing_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None
     with pytest.raises(RuntimeError):
         _folders(connection)
     assert connection.id not in folder_cache._cache
+
+
+def test_my_drive_id_is_fetched_once_and_dropped_on_forget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetches: list[None] = []
+
+    def fetch(*_args: object) -> str:
+        fetches.append(None)
+        return "root-id"
+
+    monkeypatch.setattr(folder_cache, "fetch_drive_root_folder_id", fetch)
+    connection = _connection()
+
+    def root() -> str:
+        return folder_cache.cached_drive_root_id(cast(Session, object()), Settings(), connection)
+
+    assert root() == root() == "root-id"
+    folder_cache.forget_google_drive_folders(connection.id)
+    root()
+
+    assert len(fetches) == 2

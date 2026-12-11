@@ -24,11 +24,14 @@ def no_real_openai_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def empty_folder_cache() -> Iterator[None]:
-    """Each test starts without folders cached by an earlier one."""
+def empty_folder_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Each test starts without cached folders, and never asks Google for My Drive's id."""
     folder_cache._cache.clear()
+    folder_cache._root_ids.clear()
+    monkeypatch.setattr(folder_cache, "fetch_drive_root_folder_id", lambda *_args: "my-drive")
     yield
     folder_cache._cache.clear()
+    folder_cache._root_ids.clear()
 
 
 @pytest.fixture

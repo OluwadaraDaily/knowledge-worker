@@ -545,3 +545,22 @@ def test_drive_client_rejects_a_malformed_change_feed(
         GoogleDriveClient().list_changes("access-token", "bookmark")
 
     assert error.value.kind == "malformed"
+
+
+def test_drive_client_reads_the_my_drive_folder_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_client = FakeClient(FakeResponse(200, {"id": "root-id"}))
+    monkeypatch.setattr(httpx, "Client", lambda timeout: fake_client)
+
+    assert GoogleDriveClient().get_root_folder_id("access-token") == "root-id"
+    assert fake_client.url == f"{GOOGLE_DRIVE_FILES_URL}/root"
+    assert fake_client.params == {"fields": "id"}
+
+
+def test_drive_client_rejects_a_malformed_my_drive_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(httpx, "Client", lambda timeout: FakeClient(FakeResponse(200, {})))
+
+    with pytest.raises(GoogleApiError) as error:
+        GoogleDriveClient().get_root_folder_id("access-token")
+    assert error.value.kind == "malformed"

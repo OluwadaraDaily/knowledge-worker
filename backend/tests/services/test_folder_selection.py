@@ -188,3 +188,69 @@ def test_discover_selected_docs_asks_drive_only_about_the_selected_folder_trees(
     assert [document.id for document in discovered.files] == ["apple", "zebra"]
     assert discovered.other_files == 4
     assert nothing_selected == GoogleDriveDocumentsResult((), complete=True)
+
+
+def _doc_in(*parents: str) -> GoogleDriveFile:
+    return GoogleDriveFile(
+        id="doc",
+        name="Doc",
+        mime_type="application/vnd.google-apps.document",
+        parents=parents,
+        created_at=None,
+        modified_at=None,
+        web_url=None,
+    )
+
+
+# my-drive > top > nested; "loose" Docs sit directly in my-drive.
+TREE: dict[str, tuple[str, ...]] = {"top": ("my-drive",), "nested": ("top",)}
+
+
+@pytest.mark.parametrize(
+    ("selected", "parents", "included"),
+    [
+        ({"my-drive"}, ("my-drive",), True),  # a Doc directly in My Drive
+        ({"my-drive"}, ("nested",), False),  # selecting My Drive is not "everything"
+        ({"top"}, ("my-drive",), False),
+        ({"top"}, ("nested",), True),
+        ({"my-drive", "top"}, ("nested",), True),
+    ],
+)
+def test_selecting_my_drive_covers_only_docs_directly_in_it(
+    selected: set[str], parents: tuple[str, ...], included: bool
+) -> None:
+    assert (
+        document_discovery_module.is_in_selected_folders(
+            _doc_in(*parents), selected, TREE, "my-drive"
+        )
+        is included
+    )
+
+
+def test_discovery_with_my_drive_selected_asks_only_about_my_drive_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[object] = []
+
+    def list_documents(*args: object) -> GoogleDriveDocumentsResult:
+        asked.append(args[-1])
+        return GoogleDriveDocumentsResult((), complete=True)
+
+    monkeypatch.setattr(
+        document_discovery_module, "list_google_drive_documents_with_status", list_documents
+    )
+    connection = GoogleConnection(user_id=uuid4(), google_account_id="a", email="u@x.com")
+
+    document_discovery_module.discover_selected_google_docs(
+        cast(Session, SelectionSession([])), Settings(), connection, {"my-drive"}, TREE, "my-drive"
+    )
+    document_discovery_module.discover_selected_google_docs(
+        cast(Session, SelectionSession([])),
+        Settings(),
+        connection,
+        {"my-drive", "top"},
+        TREE,
+        "my-drive",
+    )
+
+    assert asked == [["my-drive"], ["my-drive", "nested", "top"]]

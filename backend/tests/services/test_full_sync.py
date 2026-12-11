@@ -378,7 +378,7 @@ def test_initial_sync_lists_folders_once_and_passes_them_to_discovery(
         return (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),)
 
     def discover(*args: object) -> GoogleDriveDocumentsResult:
-        received.append(args[-1])
+        received.append(args[4])
         return GoogleDriveDocumentsResult((), complete=True)
 
     monkeypatch.setattr(full_sync, "create_sync_run", lambda _session, _user_id: run)
@@ -1107,3 +1107,42 @@ def test_incremental_sync_lists_folders_fresh_only_when_the_cached_tree_may_be_s
 
     assert result.status == COMPLETED
     assert refreshes == ([False, True] if lists_fresh else [False])
+
+
+def test_my_drive_label_is_not_used_as_a_topic_for_its_docs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = (_file("doc-1"),)
+    _prefetched, _handed = _prefetch_setup(monkeypatch, files)
+    names: list[object] = []
+
+    def sync_document(*args: object) -> full_sync.DocumentSyncResult:
+        names.append(args[4])
+        return full_sync.DocumentSyncResult("indexed", ingested=True)
+
+    monkeypatch.setattr(full_sync, "_sync_document", sync_document)
+    connection = _connection()
+    run = SyncRun(
+        id=uuid4(),
+        user_id=connection.user_id,
+        documents_ingested=0,
+        documents_indexed=0,
+        documents_skipped=0,
+        documents_failed=0,
+    )
+
+    full_sync._process_documents(
+        cast(Session, FakeSession([])),
+        Settings(sync_concurrency=1),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        files,
+        [
+            IndexedFolder(google_folder_id="my-drive", name="My Drive (top level)", enabled=True),
+            IndexedFolder(google_folder_id="folder", name="Research", enabled=True),
+        ],
+        "my-drive",
+    )
+
+    assert names == [{"folder": "Research"}]

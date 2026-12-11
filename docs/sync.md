@@ -6,17 +6,16 @@ How to choose what gets indexed, keep it up to date, and read the results. For w
 
 Open **Sources → Change folders**. The picker lists the folders you own in My Drive.
 
-Selecting a folder includes everything under it, nested folders too. **Save and sync** stores the selection and starts a sync straight away.
+Selecting a folder includes everything under it, nested folders too. The first entry, **My Drive (top level)**, is different: it includes only the Docs sitting directly in My Drive, outside any folder, not the folders under it. **Save and sync** stores the selection and starts a sync straight away.
 
 These are indexed:
 
-- native Google Docs that you own, inside a selected folder, whether or not they're shared with anyone
+- native Google Docs that you own, inside a selected folder (or directly in My Drive, if **My Drive (top level)** is selected), whether or not they're shared with anyone
 
 These are skipped:
 
 - Word files, PDFs, Sheets and other non-Doc files. Sources reports how many were skipped. To include a Word file, open it in Google Docs and choose **File → Save as Google Docs**, then sync.
 - Docs owned by someone else, and Shared Drives
-- Docs in the root of My Drive, outside any folder
 
 ## Running a sync
 

@@ -275,6 +275,14 @@ def list_google_drive_documents_with_status(
     )
 
 
+def fetch_drive_root_folder_id(
+    session: Session, settings: Settings, connection: GoogleConnection
+) -> str:
+    """The id of the user's My Drive."""
+    client = GoogleDriveClient()
+    return _run_with_google_access_token(session, settings, connection, client.get_root_folder_id)
+
+
 def disconnect_google_connection(session: Session, connection: GoogleConnection) -> None:
     """Delete a Google connection and commit its local removal."""
     session.execute(delete(GoogleConnection).where(GoogleConnection.id == connection.id))

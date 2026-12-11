@@ -15,9 +15,15 @@ def is_in_selected_folders(
     document: GoogleDriveFile,
     selected_folder_ids: set[str],
     folder_parents: dict[str, tuple[str, ...]],
+    root_id: str | None = None,
 ) -> bool:
-    """True when any ancestor folder of the document is selected."""
-    return has_selected_ancestor(document.parents, selected_folder_ids, folder_parents)
+    """True when an ancestor folder is selected, or the Doc sits directly in a selected My Drive.
+
+    Every folder is inside My Drive, so selecting it covers only the Docs directly in it.
+    """
+    if root_id in selected_folder_ids and root_id in document.parents:
+        return True
+    return has_selected_ancestor(document.parents, selected_folder_ids - {root_id}, folder_parents)
 
 
 def has_selected_ancestor(
@@ -44,20 +50,23 @@ def discover_selected_google_docs(
     connection: GoogleConnection,
     selected_folder_ids: set[str],
     folder_parents: dict[str, tuple[str, ...]],
+    root_id: str | None = None,
 ) -> GoogleDriveDocumentsResult:
     """List owned Docs in the selected folder trees, and count the other files there.
 
     Asks Drive only about the selected folders and their subfolders, never the whole Drive.
+    A selected My Drive (root_id) adds only the files directly in it.
     """
     if not selected_folder_ids:
         return GoogleDriveDocumentsResult((), complete=True)
 
+    tree_ids = selected_folder_ids - {root_id}
     scope = sorted(
         selected_folder_ids
         | {
             folder_id
             for folder_id, parents in folder_parents.items()
-            if has_selected_ancestor(parents, selected_folder_ids, folder_parents)
+            if has_selected_ancestor(parents, tree_ids, folder_parents)
         }
     )
     result = list_google_drive_documents_with_status(session, settings, connection, scope)

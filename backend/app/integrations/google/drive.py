@@ -49,6 +49,16 @@ class GoogleDriveClient:
             params={"fields": "user"},
         )
 
+    def get_root_folder_id(self, access_token: str) -> str:
+        """The id of the user's My Drive, the parent of everything not in a folder."""
+        payload = self._api_client.get_json(
+            access_token, f"{GOOGLE_DRIVE_FILES_URL}/root", params={"fields": "id"}
+        )
+        root_id = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(root_id, str) or not root_id:
+            raise GoogleApiError("Google Drive returned an invalid root folder", kind="malformed")
+        return root_id
+
     def get_start_page_token(self, access_token: str) -> str:
         payload = self._api_client.get_json(
             access_token, GOOGLE_DRIVE_START_PAGE_TOKEN_URL, params={}
