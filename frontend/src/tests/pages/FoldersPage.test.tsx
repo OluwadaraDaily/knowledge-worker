@@ -57,7 +57,7 @@ function stubApi({
             }
           : path === '/drive/sync/runs/latest'
             ? { status: 404 }
-            : path === '/drive/folders/tree'
+            : path.startsWith('/drive/folders/tree')
               ? tree
               : selected
     return Promise.resolve({
@@ -80,6 +80,24 @@ const checkbox = (name: string) => screen.getByRole('checkbox', { name })
 describe('FoldersPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('uses the cached folder list on open and asks Drive again on Refresh', async () => {
+    const fetchMock = stubApi({})
+    renderFolders()
+    await screen.findByRole('checkbox', { name: 'Research' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh folders' }))
+
+    await waitFor(() => {
+      const treeCalls = fetchMock.mock.calls
+        .map(([url]) => String(url).replace(/^.*\/api\/v1/, ''))
+        .filter((path) => path.startsWith('/drive/folders/tree'))
+      expect(treeCalls).toEqual([
+        '/drive/folders/tree',
+        '/drive/folders/tree?refresh=true',
+      ])
+    })
   })
 
   it('selecting a parent includes its descendants', async () => {

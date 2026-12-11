@@ -11,6 +11,7 @@ os.environ["DATABASE_URL"] = ""
 
 from app.core.config import get_settings
 from app.main import create_app
+from app.services.google_drive import folder_cache
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +21,14 @@ def no_real_openai_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def empty_folder_cache() -> Iterator[None]:
+    """Each test starts without folders cached by an earlier one."""
+    folder_cache._cache.clear()
+    yield
+    folder_cache._cache.clear()
 
 
 @pytest.fixture

@@ -54,6 +54,8 @@ class GoogleDriveChange:
 
     file_id: str
     file: GoogleDriveFile | None
+    # A folder was created, moved, renamed or binned: cached folder lists are out of date.
+    is_folder: bool = False
 
 
 @dataclass(frozen=True, slots=True)

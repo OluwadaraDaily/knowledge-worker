@@ -278,7 +278,12 @@ def _parse_change_page(payload: object) -> GoogleDriveChangePage:
             and raw_file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
             else None
         )
-        changes.append(GoogleDriveChange(file_id=raw_change["fileId"], file=file))
+        is_folder = (
+            isinstance(raw_file, dict) and raw_file.get("mimeType") == GOOGLE_DRIVE_FOLDER_MIME_TYPE
+        )
+        changes.append(
+            GoogleDriveChange(file_id=raw_change["fileId"], file=file, is_folder=is_folder)
+        )
     tokens = (payload.get("nextPageToken"), payload.get("newStartPageToken"))
     if any(token is not None and not isinstance(token, str) for token in tokens):
         raise GoogleApiError("Google Drive returned an invalid change response", kind="malformed")

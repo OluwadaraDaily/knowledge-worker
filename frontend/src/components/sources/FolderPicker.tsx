@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, Folder, RefreshCw, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { API_BASE, ApiError } from '../../lib/api'
 import { fetchSelectedFolders } from './api'
@@ -12,8 +12,10 @@ type FolderMeta = { node: FolderNode; parentId: string | null; path: string[] }
 
 const RECONNECT_ERROR = 'Reconnect Google to see your folders.'
 
-async function fetchFolderTree() {
-  const response = await fetch(API_BASE + '/drive/folders/tree', {
+async function fetchFolderTree(refresh: boolean) {
+  // The server keeps the folder list for a few minutes; refresh asks Drive again.
+  const query = refresh ? '?refresh=true' : ''
+  const response = await fetch(API_BASE + '/drive/folders/tree' + query, {
     credentials: 'include',
   })
   if (!response.ok) {
@@ -59,14 +61,24 @@ export function FolderPicker({
 }) {
   const queryClient = useQueryClient()
   const [localIds, setLocalIds] = useState<Set<string> | null>(null)
+  // Set by Refresh and Try again, so only those bypass the server's folder cache.
+  const refreshNext = useRef(false)
   const tree = useQuery({
     queryKey: ['folder-tree'],
-    queryFn: fetchFolderTree,
+    queryFn: () => {
+      const refresh = refreshNext.current
+      refreshNext.current = false
+      return fetchFolderTree(refresh)
+    },
     // Listing Drive is slow; refresh only on request.
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
   })
+  const refreshTree = () => {
+    refreshNext.current = true
+    void tree.refetch()
+  }
   const saved = useQuery({
     queryKey: ['selected-folders'],
     queryFn: fetchSelectedFolders,
@@ -157,11 +169,7 @@ export function FolderPicker({
             Reconnect Google
           </Link>
         ) : (
-          <button
-            type="button"
-            className={textLink}
-            onClick={() => void tree.refetch()}
-          >
+          <button type="button" className={textLink} onClick={refreshTree}>
             Try again
           </button>
         )}
@@ -181,7 +189,7 @@ export function FolderPicker({
           </h2>
           <button
             type="button"
-            onClick={() => void tree.refetch()}
+            onClick={refreshTree}
             disabled={tree.isFetching}
             aria-label="Refresh folders"
             title="Refresh folders"

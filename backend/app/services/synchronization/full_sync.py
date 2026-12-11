@@ -35,11 +35,11 @@ from app.services.google_drive.document_discovery import (
     discover_selected_google_docs,
     is_in_selected_folders,
 )
+from app.services.google_drive.folder_cache import cached_google_drive_folders
 from app.services.google_drive.folder_selection import list_selected_folders
 from app.services.google_drive.google_connections import (
     fetch_drive_start_page_token,
     list_all_drive_changes,
-    list_all_google_drive_folders,
 )
 from app.services.ingestion.document_ingestion import ingest_google_document
 from app.services.synchronization.prefetch import (
@@ -414,7 +414,10 @@ def run_initial_sync(
         selected_folder_ids = {
             folder.google_folder_id for folder in selected_folders if folder.enabled
         }
-        folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
+        # A full sync must see new and moved folders, so it always lists Drive again.
+        folder_parents = _folder_parents(
+            session, settings, connection, selected_folder_ids, refresh=True
+        )
         discovery = discover_selected_google_docs(
             session, settings, connection, selected_folder_ids, folder_parents
         )
@@ -519,6 +522,19 @@ def run_incremental_sync(
             return _finish(session, run, COMPLETED, connection=connection, change_token=next_token)
         candidates = [file for file in latest.values() if file is not None]
         folder_parents = _folder_parents(session, settings, connection, selected_folder_ids)
+        if selected_folder_ids and (
+            any(change.is_folder for change in changes)
+            or any(
+                parent not in folder_parents and parent not in selected_folder_ids
+                for file in candidates
+                for parent in file.parents
+            )
+        ):
+            # A folder changed, or a Doc sits in a folder the cached list doesn't know:
+            # list again so no Doc is scoped (or removed) by an out-of-date folder tree.
+            folder_parents = _folder_parents(
+                session, settings, connection, selected_folder_ids, refresh=True
+            )
         files = [
             file
             for file in candidates
@@ -584,13 +600,15 @@ def _folder_parents(
     settings: Settings,
     connection: GoogleConnection,
     selected_folder_ids: set[str],
+    *,
+    refresh: bool = False,
 ) -> dict[str, tuple[str, ...]]:
-    """List Drive folders once per sync; discovery, scope checks and the count share it."""
+    """Drive folders once per sync; discovery and scope checks share them."""
     if not selected_folder_ids:
         return {}
     return {
         folder.id: folder.parents
-        for folder in list_all_google_drive_folders(session, settings, connection)
+        for folder in cached_google_drive_folders(session, settings, connection, refresh=refresh)
     }
 
 

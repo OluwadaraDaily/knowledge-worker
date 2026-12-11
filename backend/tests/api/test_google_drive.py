@@ -12,7 +12,6 @@ from app.db.session import get_session
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveFolder
 from app.main import create_app
-from app.services.google_drive.folder_hierarchy import GoogleFolderNode
 
 
 class ConnectionSession:
@@ -85,36 +84,29 @@ def test_get_google_drive_folder_tree_returns_nested_nodes(
         scopes=["drive.readonly"],
     )
     app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
-    expected_tree = (
-        GoogleFolderNode(
-            id="parent",
-            name="Parent",
-            children=(GoogleFolderNode(id="child", name="Child", children=()),),
-        ),
-    )
-    calls: list[int] = []
+    calls: list[bool] = []
 
-    def fake_list_google_folder_hierarchy(
+    def fake_cached_folders(
         _session: Session,
         _settings: Settings,
         given_connection: GoogleConnection,
         *,
-        page_size: int,
-    ) -> tuple[GoogleFolderNode, ...]:
+        refresh: bool = False,
+    ) -> tuple[GoogleDriveFolder, ...]:
         assert given_connection is connection
-        calls.append(page_size)
-        return expected_tree
+        calls.append(refresh)
+        return (
+            GoogleDriveFolder(id="child", name="Child", parents=("parent",)),
+            GoogleDriveFolder(id="parent", name="Parent", parents=()),
+        )
 
-    monkeypatch.setattr(
-        google_drive_module,
-        "list_google_folder_hierarchy",
-        fake_list_google_folder_hierarchy,
-    )
+    monkeypatch.setattr(google_drive_module, "cached_google_drive_folders", fake_cached_folders)
 
     try:
         with TestClient(app) as test_client:
             test_client.cookies.set("google_connection_id", str(connection.id))
-            response = test_client.get("/api/v1/drive/folders/tree?page_size=25")
+            response = test_client.get("/api/v1/drive/folders/tree")
+            refreshed = test_client.get("/api/v1/drive/folders/tree?refresh=true")
     finally:
         app.dependency_overrides.clear()
 
@@ -126,7 +118,9 @@ def test_get_google_drive_folder_tree_returns_nested_nodes(
             "children": [{"id": "child", "name": "Child", "children": []}],
         }
     ]
-    assert calls == [25]
+    assert refreshed.json() == response.json()
+    # The Refresh button asks Drive again; opening the picker uses the cache.
+    assert calls == [False, True]
 
 
 def test_selected_folders_can_be_loaded_and_replaced(
@@ -147,7 +141,7 @@ def test_selected_folders_can_be_loaded_and_replaced(
     app.dependency_overrides[get_session] = lambda: session
     monkeypatch.setattr(
         google_drive_module,
-        "list_all_google_drive_folders",
+        "cached_google_drive_folders",
         lambda *_args, **_kwargs: (
             GoogleDriveFolder(id="old", name="Old", parents=()),
             GoogleDriveFolder(id="new", name="New", parents=()),
@@ -191,7 +185,7 @@ def test_selected_folders_cannot_change_while_a_sync_is_running(
     def must_not_call_google(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("a running sync must be detected before calling Google")
 
-    monkeypatch.setattr(google_drive_module, "list_all_google_drive_folders", must_not_call_google)
+    monkeypatch.setattr(google_drive_module, "cached_google_drive_folders", must_not_call_google)
 
     try:
         with TestClient(app) as test_client:
@@ -225,7 +219,7 @@ def test_selected_folders_reject_unowned_folder_ids() -> None:
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setattr(
                 google_drive_module,
-                "list_all_google_drive_folders",
+                "cached_google_drive_folders",
                 lambda *_args, **_kwargs: (
                     GoogleDriveFolder(id="owned", name="Owned", parents=()),
                 ),
@@ -310,7 +304,7 @@ def test_google_drive_folder_tree_hides_provider_errors(
     app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
     monkeypatch.setattr(
         google_drive_module,
-        "list_google_folder_hierarchy",
+        "cached_google_drive_folders",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(error),
     )
 
@@ -340,7 +334,7 @@ def test_google_drive_folder_tree_reports_rate_limits_with_retry_after(
     app.dependency_overrides[get_session] = lambda: ConnectionSession(connection)
     monkeypatch.setattr(
         google_drive_module,
-        "list_google_folder_hierarchy",
+        "cached_google_drive_folders",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             GoogleApiError(
                 "Google API rate limit exceeded",
@@ -361,3 +355,45 @@ def test_google_drive_folder_tree_reports_rate_limits_with_retry_after(
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "3"
     assert response.json() == {"detail": "Google API rate limit exceeded; please try again later"}
+
+
+def test_saving_a_folder_missing_from_the_cached_list_checks_drive_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app()
+    connection = GoogleConnection(
+        id=uuid4(),
+        user_id=uuid4(),
+        google_account_id="google-id",
+        email="user@example.com",
+        scopes=["drive.readonly"],
+    )
+    session = SelectedFolderSession(connection, [])
+    app.dependency_overrides[get_session] = lambda: session
+    refreshes: list[bool] = []
+
+    def folders(*_args: object, refresh: bool = False) -> tuple[GoogleDriveFolder, ...]:
+        refreshes.append(refresh)
+        # The folder was created in Drive after the cached list was made.
+        new = (GoogleDriveFolder(id="new", name="New", parents=()),) if refresh else ()
+        return (GoogleDriveFolder(id="old", name="Old", parents=()), *new)
+
+    monkeypatch.setattr(google_drive_module, "cached_google_drive_folders", folders)
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set("google_connection_id", str(connection.id))
+            saved_old = test_client.put(
+                "/api/v1/drive/folders/selected", json={"folders": [{"id": "old", "name": "Old"}]}
+            )
+            saved_new = test_client.put(
+                "/api/v1/drive/folders/selected", json={"folders": [{"id": "new", "name": "New"}]}
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert saved_old.status_code == 200
+    assert saved_new.status_code == 200
+    assert saved_new.json() == [{"id": "new", "name": "New"}]
+    # The cache answers the first save; only the unknown folder triggers a fresh listing.
+    assert refreshes == [False, False, True]

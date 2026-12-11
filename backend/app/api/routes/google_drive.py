@@ -16,18 +16,16 @@ from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.sync_run import SyncRun
 from app.db.session import get_engine, get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.google_drive.folder_cache import cached_google_drive_folders
 from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
-    list_google_folder_hierarchy,
+    build_google_folder_hierarchy,
 )
 from app.services.google_drive.folder_selection import (
     FolderSelectionValidationError,
     list_selected_folders,
     replace_selected_folders,
     validate_selected_folders,
-)
-from app.services.google_drive.google_connections import (
-    list_all_google_drive_folders,
 )
 from app.services.synchronization.full_sync import (
     SyncAlreadyRunningError,
@@ -181,13 +179,10 @@ def _folder_node_response(node: GoogleFolderNode) -> GoogleFolderTreeResponse:
 def get_google_drive_folder_tree(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    page_size: int = Query(default=1000, ge=1, le=1000),
+    refresh: bool = Query(default=False, description="List Drive again instead of the cache"),
 ) -> list[GoogleFolderTreeResponse]:
-    folder_tree = list_google_folder_hierarchy(
-        session,
-        get_settings(),
-        connection,
-        page_size=page_size,
+    folder_tree = build_google_folder_hierarchy(
+        cached_google_drive_folders(session, get_settings(), connection, refresh=refresh)
     )
 
     return [_folder_node_response(node) for node in folder_tree]
@@ -234,16 +229,18 @@ def put_selected_google_drive_folders(
         raise HTTPException(
             status_code=409, detail="Wait for the running sync to finish, then change folders"
         )
+    selected_ids = [folder_id for folder_id, _name in folder_pairs]
     try:
-        available_folders = list_all_google_drive_folders(
-            session,
-            get_settings(),
-            connection,
-        )
-        validated_folders = validate_selected_folders(
-            available_folders,
-            [folder_id for folder_id, _name in folder_pairs],
-        )
+        try:
+            validated_folders = validate_selected_folders(
+                cached_google_drive_folders(session, get_settings(), connection), selected_ids
+            )
+        except FolderSelectionValidationError:
+            # The cached list may predate a folder made or moved since; check Drive itself.
+            validated_folders = validate_selected_folders(
+                cached_google_drive_folders(session, get_settings(), connection, refresh=True),
+                selected_ids,
+            )
     except FolderSelectionValidationError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     selected_folders = replace_selected_folders(

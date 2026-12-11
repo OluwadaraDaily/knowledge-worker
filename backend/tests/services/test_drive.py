@@ -522,6 +522,8 @@ def test_drive_client_reads_the_change_feed(monkeypatch: pytest.MonkeyPatch) -> 
         ("binned", False),
         ("a-folder", False),
     ]
+    # Folder changes are flagged so syncs know a cached folder list is out of date.
+    assert [change.file_id for change in page.changes if change.is_folder] == ["a-folder"]
     assert page.new_start_page_token == "next-bookmark"
     assert page.next_page_token is None
 

@@ -21,6 +21,7 @@ from app.services.auth.oauth import (
     create_oauth_authorization_url,
     exchange_authorization_code,
 )
+from app.services.google_drive.folder_cache import forget_google_drive_folders
 from app.services.google_drive.google_connections import (
     disconnect_google_connection,
     verify_google_drive_connection,
@@ -151,6 +152,7 @@ def disconnect_google(
 ) -> Response:
     if connection is not None:
         disconnect_google_connection(session, connection)
+        forget_google_drive_folders(connection.id)
     response = Response(status_code=204)
     response.delete_cookie(GOOGLE_CONNECTION_COOKIE)
     return response
@@ -165,8 +167,10 @@ def delete_all_data(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
 ) -> Response:
+    connection_id = connection.id
     try:
         delete_all_user_data(session, get_settings(), connection)
+        forget_google_drive_folders(connection_id)
     except SyncAlreadyRunningError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     response = Response(status_code=204)

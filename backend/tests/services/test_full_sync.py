@@ -75,7 +75,7 @@ class FakeSession:
 def no_change_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests off the real Drive token call; token tests override this."""
     monkeypatch.setattr(full_sync, "fetch_drive_start_page_token", lambda *_args: None)
-    monkeypatch.setattr(full_sync, "list_all_google_drive_folders", lambda *_args: ())
+    monkeypatch.setattr(full_sync, "cached_google_drive_folders", lambda *_args, **_kwargs: ())
     # Settings() reads the environment: process one by one unless a test opts in.
     monkeypatch.setenv("SYNC_CONCURRENCY", "1")
 
@@ -373,8 +373,8 @@ def test_initial_sync_lists_folders_once_and_passes_them_to_discovery(
     listings: list[object] = []
     received: list[object] = []
 
-    def list_folders(*_args: object) -> tuple[GoogleDriveFolder, ...]:
-        listings.append(None)
+    def list_folders(*_args: object, refresh: bool = False) -> tuple[GoogleDriveFolder, ...]:
+        listings.append(refresh)
         return (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),)
 
     def discover(*args: object) -> GoogleDriveDocumentsResult:
@@ -387,7 +387,7 @@ def test_initial_sync_lists_folders_once_and_passes_them_to_discovery(
         "list_selected_folders",
         lambda *_args: [IndexedFolder(google_folder_id="folder", name="Folder", enabled=True)],
     )
-    monkeypatch.setattr(full_sync, "list_all_google_drive_folders", list_folders)
+    monkeypatch.setattr(full_sync, "cached_google_drive_folders", list_folders)
     monkeypatch.setattr(full_sync, "discover_selected_google_docs", discover)
 
     result = run_initial_sync(
@@ -395,7 +395,8 @@ def test_initial_sync_lists_folders_once_and_passes_them_to_discovery(
     )
 
     assert result.status == COMPLETED
-    assert len(listings) == 1
+    # Once, and fresh: a full sync must see new and moved folders.
+    assert listings == [True]
     assert received == [{"sub": ("folder",)}]
 
 
@@ -645,8 +646,8 @@ def _incremental_setup(
     )
     monkeypatch.setattr(
         full_sync,
-        "list_all_google_drive_folders",
-        lambda *_args: (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),),
+        "cached_google_drive_folders",
+        lambda *_args, **_kwargs: (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),),
     )
     monkeypatch.setattr(full_sync, "get_active_processing_plan", lambda _session: _config())
     monkeypatch.setattr(full_sync, "_chunker_for", lambda _plan: object())
@@ -833,7 +834,7 @@ def test_incremental_sync_with_no_changes_still_advances_the_bookmark(
     def must_not_list(*_args: object) -> object:
         raise AssertionError("an empty change feed must not list Drive")
 
-    monkeypatch.setattr(full_sync, "list_all_google_drive_folders", must_not_list)
+    monkeypatch.setattr(full_sync, "cached_google_drive_folders", must_not_list)
     monkeypatch.setattr(full_sync, "_previous_unsupported_count", lambda *_args: 7)
 
     result = full_sync.run_incremental_sync(
@@ -1070,3 +1071,39 @@ def test_one_worker_processes_docs_one_by_one_without_prefetching(
     assert prefetched_ids == []
     assert run.documents_indexed == 2
     assert handed_over == {"doc-1": None, "doc-2": None}
+
+
+@pytest.mark.parametrize(
+    ("change", "lists_fresh"),
+    [
+        (GoogleDriveChange("doc-1", _file("doc-1")), False),
+        # A folder was created, moved or renamed: the cached tree may be out of date.
+        (GoogleDriveChange("sub-2", None, is_folder=True), True),
+        # The Doc sits in a folder the cached tree doesn't know (e.g. a brand-new one).
+        (GoogleDriveChange("doc-2", replace(_file("doc-2"), parents=("new-folder",))), True),
+    ],
+)
+def test_incremental_sync_lists_folders_fresh_only_when_the_cached_tree_may_be_stale(
+    monkeypatch: pytest.MonkeyPatch, change: GoogleDriveChange, lists_fresh: bool
+) -> None:
+    processed: list[str] = []
+    connection, run, state = _incremental_setup(monkeypatch, (change,), processed)
+    refreshes: list[bool] = []
+
+    def folders(*_args: object, refresh: bool = False) -> tuple[GoogleDriveFolder, ...]:
+        refreshes.append(refresh)
+        return (GoogleDriveFolder(id="sub", name="Sub", parents=("folder",)),)
+
+    monkeypatch.setattr(full_sync, "cached_google_drive_folders", folders)
+
+    result = full_sync.run_incremental_sync(
+        cast(Session, FakeSession([state])),
+        Settings(),
+        connection,
+        cast(EmbeddingProvider, FakeProvider()),
+        run,
+        state,
+    )
+
+    assert result.status == COMPLETED
+    assert refreshes == ([False, True] if lists_fresh else [False])
