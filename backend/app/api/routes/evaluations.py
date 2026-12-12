@@ -1,14 +1,23 @@
-from datetime import datetime
-from typing import Annotated, Literal
-from uuid import UUID
+from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import embedding_provider_for
 from app.api.dependencies.google import require_google_connection
+from app.api.schemas.evaluations import (
+    DatasetResponse,
+    IndexingEstimateResponse,
+    JobResponse,
+    PlanResponse,
+    PlanSpecRequest,
+    RetrievedChunkResponse,
+    RunDetailResponse,
+    RunQuestionResponse,
+    RunSummaryResponse,
+    StartRunRequest,
+)
 from app.core.config import get_settings
 from app.db.models.document import Document
 from app.db.models.document_chunk_set import DocumentChunkSet
@@ -17,12 +26,10 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.plan_indexing import (
-    EMBEDDING_MODELS,
     documents_needing_index,
     estimate_indexing,
 )
 from app.services.document_processing.processing_plans import (
-    PlanSpec,
     ProcessingPlanError,
     ensure_plan,
     find_plan,
@@ -32,7 +39,6 @@ from app.services.evaluation.datasets import (
     EvaluationDatasetError,
     load_evaluation_dataset,
 )
-from app.services.evaluation.execution import MAX_TOP_K, Strategy
 from app.services.evaluation.jobs import (
     Job,
     JobAlreadyRunningError,
@@ -42,8 +48,6 @@ from app.services.evaluation.jobs import (
     start_job,
 )
 from app.services.evaluation.run_store import (
-    RunMetrics,
-    RunPlan,
     RunRecord,
     dataset_path,
     list_datasets,
@@ -52,60 +56,6 @@ from app.services.evaluation.run_store import (
     load_run_questions,
 )
 from app.services.synchronization.run_lifecycle import find_live_sync_run
-
-
-class DatasetResponse(BaseModel):
-    name: str
-    questions: int | None
-    sha256: str | None
-    error: str | None
-
-
-class PlanResponse(BaseModel):
-    id: UUID
-    name: str
-    is_active: bool
-    chunking_name: str
-    chunking_method: str
-    chunk_size: int | None
-    chunk_overlap: int | None
-    embedding_model: str
-    embedding_dimensions: int
-    indexed_documents: int
-    total_documents: int
-
-
-class RunSummaryResponse(BaseModel):
-    id: str
-    dataset_name: str
-    dataset_sha256: str
-    plan: RunPlan
-    strategy: str
-    top_k: int
-    started_at: datetime
-    finished_at: datetime
-    metrics: RunMetrics
-
-
-class RetrievedChunkResponse(BaseModel):
-    google_file_id: str
-    chunk_number: int | None
-
-
-class RunQuestionResponse(BaseModel):
-    id: str
-    question: str | None  # None when the run's dataset copy is missing or unreadable
-    category: str | None
-    expected_file_ids: list[str]
-    rank: int | None
-    error: str | None
-    retrieved: list[RetrievedChunkResponse]
-
-
-class RunDetailResponse(RunSummaryResponse):
-    questions: list[RunQuestionResponse]
-    document_titles: dict[str, str]  # google_file_id -> title, for every Doc the run names
-
 
 evaluations_router = APIRouter(prefix="/evals")
 
@@ -242,25 +192,6 @@ def get_run(
     )
 
 
-class StartRunRequest(BaseModel):
-    dataset: str = Field(min_length=1, max_length=200)
-    plan_id: UUID
-    strategy: Strategy
-    top_k: int = Field(default=10, ge=1, le=MAX_TOP_K)
-
-
-class JobResponse(BaseModel):
-    id: str
-    kind: Literal["evaluation", "indexing"]
-    status: Literal["running", "completed", "failed"]
-    label: str
-    total: int
-    done: int
-    failed: int
-    result_id: str | None
-    error: str | None
-
-
 def _job_response(job: Job) -> JobResponse:
     return JobResponse.model_validate(job, from_attributes=True)
 
@@ -340,38 +271,6 @@ def get_job_progress(
     if job is None:
         raise HTTPException(status_code=404, detail="Job was not found")
     return _job_response(job)
-
-
-class PlanSpecRequest(BaseModel):
-    method: Literal["heading_aware", "fixed_tokens"]
-    chunk_size: int = Field(ge=100, le=2000)
-    chunk_overlap: int = Field(default=0, ge=0)  # fixed-token chunking only
-    model: Literal["text-embedding-3-small", "text-embedding-3-large"]
-    dimensions: int
-
-    @model_validator(mode="after")
-    def _supported(self) -> "PlanSpecRequest":
-        if self.method == "fixed_tokens" and self.chunk_overlap * 2 > self.chunk_size:
-            raise ValueError("Overlap can be at most half the chunk size")
-        supported = EMBEDDING_MODELS[self.model][1]
-        if self.dimensions not in supported:
-            choices = ", ".join(str(dimensions) for dimensions in supported)
-            raise ValueError(f"{self.model} supports {choices} dimensions")
-        return self
-
-    def spec(self) -> PlanSpec:
-        overlap = self.chunk_overlap if self.method == "fixed_tokens" else None
-        return PlanSpec(self.method, self.chunk_size, overlap, self.model, self.dimensions)
-
-
-class IndexingEstimateResponse(BaseModel):
-    plan_name: str
-    plan_exists: bool
-    documents_total: int
-    documents_to_index: int
-    chunks: int
-    tokens: int
-    cost_usd: float
 
 
 @evaluations_router.post(

@@ -2,13 +2,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse, Response
-from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.google import (
     get_optional_google_connection,
     require_google_connection,
+)
+from app.api.schemas.google_auth import (
+    GoogleConnectionStatus,
+    GoogleDriveVerification,
 )
 from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
@@ -27,19 +30,6 @@ from app.services.google_drive.google_connections import (
     verify_google_drive_connection,
 )
 from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError
-
-
-class GoogleConnectionStatus(BaseModel):
-    connected: bool
-    email: str | None = None
-    scopes: list[str] = Field(default_factory=list)
-    token_expires_at: str | None = None
-
-
-class GoogleDriveVerification(BaseModel):
-    authenticated: bool
-    email: str
-
 
 GOOGLE_CONNECTION_COOKIE = "google_connection_id"
 
