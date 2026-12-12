@@ -12,7 +12,6 @@ from app.api.dependencies.generation import get_llm_provider
 from app.api.dependencies.google import require_google_connection
 from app.api.schemas.chat import (
     ChatCitation,
-    ChatFilters,
     ChatRequest,
     ChatResponse,
     ChatSource,
@@ -23,11 +22,13 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.generation import GroundedAnswerService, GroundedContext, LLMProvider
-from app.services.retrieval.hybrid_retrieval import search_hybrid
-from app.services.retrieval.metadata_retrieval import search_by_metadata
-from app.services.retrieval.query_routing import QueryStrategy, route_query
-from app.services.retrieval.retrieval_results import NormalizedRetrievalResult, normalize_result
+from app.services.generation import AnswerSource, GroundedAnswerService, LLMProvider
+from app.services.retrieval.question_retrieval import (
+    EmbeddingProviderUnavailableError,
+    MetadataFilters,
+    grounded_context,
+    retrieve_for_question,
+)
 
 logger = logging.getLogger(__name__)
 OUT_OF_CREDIT_DETAIL = (
@@ -39,76 +40,8 @@ OUT_OF_CREDIT_DETAIL = (
 chat_router = APIRouter(prefix="/chat")
 
 
-def _source(result: NormalizedRetrievalResult) -> GroundedContext:
-    source_id = result.chunk_id or result.document_id
-    content = result.content
-    if not content or not content.strip():
-        metadata = [f"Title: {result.document_title}"]
-        if result.document_type:
-            metadata.append(f"Document type: {result.document_type}")
-        if result.google_created_at:
-            metadata.append(f"Created at: {result.google_created_at.isoformat()}")
-        if result.google_modified_at:
-            metadata.append(f"Modified at: {result.google_modified_at.isoformat()}")
-        content = "\n".join(metadata)
-    return GroundedContext(
-        source_id=source_id,
-        document_id=result.document_id,
-        document_title=result.document_title,
-        section=result.heading,
-        content=content,
-        web_url=result.web_url,
-    )
-
-
-def _chat_source(source: object) -> ChatSource:
-    return ChatSource(
-        source_id=source.source_id,  # type: ignore[attr-defined]
-        document_id=source.document_id,  # type: ignore[attr-defined]
-        document_title=source.document_title,  # type: ignore[attr-defined]
-        section=source.section,  # type: ignore[attr-defined]
-        web_url=source.web_url,  # type: ignore[attr-defined]
-    )
-
-
-def _retrieve(
-    session: Session,
-    connection: GoogleConnection,
-    request: ChatRequest,
-    processing_plan: ProcessingPlan,
-    embedding_provider: EmbeddingProvider | None,
-) -> tuple[QueryStrategy, tuple[NormalizedRetrievalResult, ...]]:
-    route = route_query(request.question)
-    filters = request.filters or ChatFilters()
-
-    if route.strategy == "metadata":
-        results = search_by_metadata(
-            session,
-            connection.user_id,
-            title=filters.title,
-            document_type=filters.document_type,
-            folder_id=filters.folder_id,
-            modified_after=filters.modified_after,
-            modified_before=filters.modified_before,
-            sort_by=route.sort_by or filters.sort_by,
-            descending=filters.descending,
-            limit=request.top_k,
-        )
-        return route.strategy, tuple(normalize_result(result, "metadata") for result in results)
-
-    if embedding_provider is None:
-        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
-    if request.filters is not None and request.filters.model_dump(exclude_defaults=True):
-        raise ValueError("filters are only supported for metadata questions")
-    hybrid_results = search_hybrid(
-        session,
-        connection.user_id,
-        request.question,
-        processing_plan,
-        embedding_provider,
-        top_k=request.top_k,
-    )
-    return route.strategy, tuple(normalize_result(result, "hybrid") for result in hybrid_results)
+def _chat_source(source: AnswerSource) -> ChatSource:
+    return ChatSource.model_validate(source, from_attributes=True)
 
 
 @chat_router.post(
@@ -130,8 +63,14 @@ def chat(
         if processing_plan is None:
             raise HTTPException(status_code=404, detail="Processing plan was not found")
         started = time.perf_counter()
-        strategy, retrieval = _retrieve(
-            session, connection, request, processing_plan, embedding_provider
+        strategy, retrieval = retrieve_for_question(
+            session,
+            connection.user_id,
+            request.question,
+            processing_plan,
+            embedding_provider,
+            top_k=request.top_k,
+            filters=MetadataFilters(**request.filters.model_dump()) if request.filters else None,
         )
         logger.info(
             "Retrieved %d results with %s search in %.0fms",
@@ -139,7 +78,7 @@ def chat(
             strategy,
             (time.perf_counter() - started) * 1000,
         )
-        contexts = tuple(_source(result) for result in retrieval)
+        contexts = tuple(grounded_context(result) for result in retrieval)
         started = time.perf_counter()
         answer = GroundedAnswerService(llm_provider).answer(request.question, contexts)
         logger.info(
@@ -151,6 +90,8 @@ def chat(
         )
     except HTTPException:
         raise
+    except EmbeddingProviderUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     except ValueError as error:
         logger.warning("Chat request rejected: %s", error)
         raise HTTPException(status_code=422, detail=str(error)) from error

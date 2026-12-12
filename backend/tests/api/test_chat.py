@@ -17,6 +17,7 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
 from app.main import create_app
+from app.services.retrieval import question_retrieval
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
 
 
@@ -127,7 +128,7 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
             ],
         }
     )
-    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
+    monkeypatch.setattr(question_retrieval, "search_hybrid", lambda *_args, **_kwargs: (result,))
     app = _app(config, connection, response)
     try:
         with TestClient(app) as client, caplog.at_level(logging.INFO, logger="app"):
@@ -163,7 +164,7 @@ def test_chat_returns_insufficient_evidence_without_retrieval(
 ) -> None:
     config = _config()
     connection = _connection()
-    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(question_retrieval, "search_hybrid", lambda *_args, **_kwargs: ())
     app = _app(config, connection, json.dumps({"answer": "", "citations": []}))
     try:
         with TestClient(app) as client:
@@ -186,7 +187,7 @@ def test_chat_reports_llm_provider_failure_as_unavailable(
     connection = _connection()
     chunk_id, document_id = uuid4(), uuid4()
     result = _result(chunk_id, document_id)
-    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
+    monkeypatch.setattr(question_retrieval, "search_hybrid", lambda *_args, **_kwargs: (result,))
     app = _app(config, connection, json.dumps({"answer": "answer", "citations": []}))
     app.dependency_overrides[get_llm_provider] = FailingLLMProvider
     try:
@@ -209,7 +210,7 @@ def test_chat_says_when_the_openai_account_is_out_of_credit(
 ) -> None:
     config = _config()
     result = _result(uuid4(), uuid4())
-    monkeypatch.setattr(chat_module, "search_hybrid", lambda *_args, **_kwargs: (result,))
+    monkeypatch.setattr(question_retrieval, "search_hybrid", lambda *_args, **_kwargs: (result,))
     app = _app(config, _connection(), "{}")
     app.dependency_overrides[get_llm_provider] = OutOfCreditLLMProvider
     try:
@@ -272,7 +273,7 @@ def test_chat_hides_retrieval_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     config = _config()
     connection = _connection()
     monkeypatch.setattr(
-        chat_module,
+        question_retrieval,
         "search_hybrid",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             RuntimeError("provider response contains a secret")
@@ -291,3 +292,20 @@ def test_chat_hides_retrieval_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result_response.status_code == 503
     assert result_response.json() == {"detail": "Chat service is temporarily unavailable"}
     assert "provider response contains a secret" not in result_response.text
+
+
+def test_chat_says_when_text_questions_need_an_embedding_provider() -> None:
+    config = _config()
+    app = _app(config, _connection(), json.dumps({"answer": "answer", "citations": []}))
+    app.dependency_overrides[get_optional_embedding_provider] = lambda: None
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/chat",
+                json={"question": "Question", "processing_plan_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Embedding provider is not configured"}
