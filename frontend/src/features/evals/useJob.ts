@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import { fetchActiveJob, fetchJob } from './api'
-import type { Job } from './api'
+import type { Job } from './types'
 
 const JOB_POLL_MS = 1000
 

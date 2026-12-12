@@ -1,5 +1,5 @@
 import { timeAgo } from '../../shared/lib/time'
-import type { RunSummary } from './api'
+import type { RunSummary } from './types'
 import { MAX_COMPARED, STRATEGY_LABELS, chunkingLabel } from './runs'
 
 export function RunPicker({

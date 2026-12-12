@@ -1,4 +1,4 @@
-import type { RunQuestion, RunSummary } from './api'
+import type { RunQuestion, RunSummary } from './types'
 
 export const MAX_COMPARED = 4
 
