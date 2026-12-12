@@ -18,6 +18,7 @@ import {
   fetchSelectedFolders,
 } from './api'
 import type { OwnedDocument, PickedDocument, SelectedFolder } from './api'
+import { linkButton } from '../../shared/ui/styles'
 
 type FolderNode = { id: string; name: string; children: FolderNode[] }
 type FolderMeta = { node: FolderNode; parentId: string | null; path: string[] }
@@ -92,9 +93,6 @@ async function saveSources({
 }
 
 const selectionKey = (ids: Iterable<string>) => [...ids].sort().join('|')
-
-const textLink =
-  'cursor-pointer rounded-sm border-0 bg-transparent p-0 text-sm text-accent no-underline hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
@@ -275,11 +273,11 @@ export function FolderPicker({
       >
         <span>{tree.error.message}</span>
         {tree.error.message === RECONNECT_ERROR ? (
-          <Link to="/settings" className={textLink}>
+          <Link to="/settings" className={linkButton}>
             Reconnect Google
           </Link>
         ) : (
-          <button type="button" className={textLink} onClick={refreshTree}>
+          <button type="button" className={linkButton} onClick={refreshTree}>
             Try again
           </button>
         )}
@@ -532,7 +530,7 @@ function DocsPanel({
             ? RECONNECT_ERROR
             : 'Could not load your Docs.'}
         </span>
-        <button type="button" className={textLink} onClick={onRetry}>
+        <button type="button" className={linkButton} onClick={onRetry}>
           Try again
         </button>
       </div>

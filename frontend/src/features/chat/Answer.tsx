@@ -2,9 +2,7 @@ import { ChevronRight, ExternalLink } from 'lucide-react'
 import { useId, useState } from 'react'
 
 import type { ChatResponse, ChatSource } from './types'
-
-const linkClass =
-  'rounded-sm text-accent no-underline hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+import { link } from '../../shared/ui/styles'
 
 function SourceCard({
   source,
@@ -95,7 +93,7 @@ function Citations({
                       href={source.web_url}
                       target="_blank"
                       rel="noreferrer"
-                      className={linkClass}
+                      className={link}
                     >
                       [{numberOf.get(source.source_id)}] {source.document_title}
                     </a>

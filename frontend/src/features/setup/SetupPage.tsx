@@ -19,6 +19,7 @@ import {
 } from '../connection'
 import { timeAgo } from '../../shared/lib/time'
 import { ThemeToggle } from '../../shared/theme/ThemeToggle'
+import { button } from '../../shared/ui/styles'
 
 type Step = 1 | 2 | 3
 const STEPS: { step: Step; label: string }[] = [
@@ -26,12 +27,6 @@ const STEPS: { step: Step; label: string }[] = [
   { step: 2, label: 'Choose folders and Docs' },
   { step: 3, label: 'Index documents' },
 ]
-
-const primaryButton =
-  'inline-flex h-10 cursor-pointer items-center justify-center rounded-lg border-0 bg-accent px-4 text-sm font-medium text-accent-fg no-underline transition-[background-color,transform] duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]'
-
-const secondaryButton =
-  'inline-flex h-10 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-4 text-sm font-medium text-text no-underline transition-[background-color,transform] duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]'
 
 function Stepper({
   current,
@@ -160,7 +155,7 @@ export function SetupPage() {
           read-only access. Nothing is changed in your Drive.
         </StepHeading>
         <div>
-          <a href={GOOGLE_START_URL} className={primaryButton}>
+          <a href={GOOGLE_START_URL} className={button('primary', 'lg')}>
             Connect Google
           </a>
         </div>
@@ -197,7 +192,7 @@ export function SetupPage() {
           {`${documentText} indexed and ready. Ask anything about them.`}
         </StepHeading>
         <div>
-          <Link to="/ask" className={primaryButton}>
+          <Link to="/ask" className={button('primary', 'lg')}>
             Start asking
           </Link>
         </div>
@@ -212,13 +207,13 @@ export function SetupPage() {
           }. Sync again to pick up recent changes in Google Drive.`}
         </StepHeading>
         <div className="flex flex-wrap gap-2">
-          <Link to="/ask" className={primaryButton}>
+          <Link to="/ask" className={button('primary', 'lg')}>
             Start asking
           </Link>
           <button
             type="button"
             onClick={() => setEditingFolders(true)}
-            className={secondaryButton}
+            className={button('secondary', 'lg')}
           >
             Review folders
           </button>
@@ -228,7 +223,7 @@ export function SetupPage() {
               setProgressedThisVisit(true)
               sync.mutate()
             }}
-            className={secondaryButton}
+            className={button('secondary', 'lg')}
           >
             Sync now
           </button>

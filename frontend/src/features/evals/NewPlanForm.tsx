@@ -8,17 +8,15 @@ import { LoadError } from '../../shared/ui/LoadError'
 import { estimatePlan, indexPlan } from './api'
 import type { IndexingEstimate, PlanSpec } from './api'
 import { JobProgress } from './JobProgress'
-import { field, fieldLabel, primaryButton } from './styles'
+import { field, fieldLabel } from './styles'
 import { useJob } from './useJob'
+import { button } from '../../shared/ui/styles'
 
 // Mirrors the backend's supported setups (plan_indexing.EMBEDDING_MODELS).
 const MODELS: Record<string, number[]> = {
   'text-embedding-3-small': [512, 1536],
   'text-embedding-3-large': [256, 1024, 3072],
 }
-
-const secondaryButton =
-  'inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-surface px-3.5 text-sm font-medium text-text transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60'
 
 const number = new Intl.NumberFormat()
 
@@ -172,7 +170,7 @@ export function NewPlanForm() {
         <button
           type="submit"
           disabled={running || check.isPending}
-          className={secondaryButton}
+          className={button('secondary')}
         >
           {check.isPending ? 'Checking…' : 'Check cost'}
         </button>
@@ -202,7 +200,7 @@ export function NewPlanForm() {
                 type="button"
                 disabled={running}
                 onClick={() => start.mutate(spec)}
-                className={primaryButton}
+                className={button()}
               >
                 <Layers className="size-4" aria-hidden="true" />
                 {running

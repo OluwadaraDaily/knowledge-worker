@@ -9,8 +9,9 @@ import { fetchDatasets, fetchPlans, startRun } from './api'
 import type { Job, RunSummary } from './api'
 import { JobProgress } from './JobProgress'
 import { STRATEGY_LABELS } from './runs'
-import { field, fieldLabel, primaryButton } from './styles'
+import { field, fieldLabel } from './styles'
 import { useJob } from './useJob'
+import { button } from '../../shared/ui/styles'
 
 const MAX_TOP_K = 50
 
@@ -193,7 +194,7 @@ export function NewRunForm({
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <button type="submit" disabled={running} className={primaryButton}>
+        <button type="submit" disabled={running} className={button()}>
           <Play className="size-4" aria-hidden="true" />
           {running ? 'Running…' : 'Run evaluation'}
         </button>

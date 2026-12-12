@@ -12,6 +12,7 @@ import type { ActiveProcessingPlan } from './api'
 import { Composer } from './Composer'
 import { ApiError } from '../../shared/lib/api'
 import type { ChatResponse } from './types'
+import { link, linkButton } from '../../shared/ui/styles'
 
 type PlanState =
   | { status: 'loading' }
@@ -24,17 +25,14 @@ type AnswerState =
   | { status: 'answered'; response: ChatResponse }
   | { status: 'error'; message: string }
 
-const linkClass =
-  'rounded-sm text-accent no-underline hover:text-accent-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
-
 function SetupNotice({ error }: { error: ApiError | null }) {
   const action =
     error?.status === 401 ? (
-      <Link to="/settings" className={linkClass}>
+      <Link to="/settings" className={link}>
         Reconnect Google
       </Link>
     ) : error?.status === 404 ? (
-      <Link to="/sources/folders" className={linkClass}>
+      <Link to="/sources/folders" className={link}>
         Review folders
       </Link>
     ) : null
@@ -146,7 +144,7 @@ export function AskPage() {
               <button
                 type="button"
                 onClick={() => void ask(askedQuestion)}
-                className={`cursor-pointer border-0 bg-transparent p-0 text-sm ${linkClass}`}
+                className={linkButton}
               >
                 Try again
               </button>

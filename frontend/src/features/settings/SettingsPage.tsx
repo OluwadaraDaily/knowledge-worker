@@ -9,6 +9,7 @@ import {
   GOOGLE_START_URL,
   fetchConnection,
 } from '../connection'
+import { button } from '../../shared/ui/styles'
 
 async function verifyDriveAccess() {
   const response = await fetch(API_BASE + '/auth/google/verify', {
@@ -26,11 +27,6 @@ async function disconnect() {
     throw new ApiError(response.status, 'Could not disconnect Google.')
   }
 }
-
-const primaryButton =
-  'inline-flex h-9 cursor-pointer items-center rounded-lg border-0 bg-accent px-3.5 text-sm font-medium text-accent-fg no-underline transition-[background-color,transform] duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60'
-const secondaryButton =
-  'inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-surface px-3.5 text-sm font-medium text-text no-underline transition-[background-color,transform] duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60'
 
 function GoogleAccount() {
   const queryClient = useQueryClient()
@@ -76,7 +72,7 @@ function GoogleAccount() {
         <p className="m-0 text-sm text-muted">
           Not connected. Connect Google to choose folders and sync documents.
         </p>
-        <a href={GOOGLE_START_URL} className={primaryButton}>
+        <a href={GOOGLE_START_URL} className={button()}>
           Connect Google
         </a>
       </div>
@@ -113,7 +109,7 @@ function GoogleAccount() {
         <div className="flex gap-2">
           <a
             href={GOOGLE_START_URL}
-            className={accessLost ? primaryButton : secondaryButton}
+            className={button(accessLost ? 'primary' : 'secondary')}
           >
             Reconnect
           </a>
@@ -121,7 +117,7 @@ function GoogleAccount() {
             <button
               type="button"
               onClick={() => setConfirming(true)}
-              className={secondaryButton}
+              className={button('secondary')}
             >
               Disconnect
             </button>
@@ -143,7 +139,7 @@ function GoogleAccount() {
             <button
               type="button"
               onClick={() => setConfirming(false)}
-              className={secondaryButton}
+              className={button('secondary')}
             >
               Cancel
             </button>
@@ -151,7 +147,7 @@ function GoogleAccount() {
               type="button"
               onClick={() => disconnectMutation.mutate()}
               disabled={disconnectMutation.isPending}
-              className={primaryButton}
+              className={button()}
             >
               {disconnectMutation.isPending
                 ? 'Disconnecting…'

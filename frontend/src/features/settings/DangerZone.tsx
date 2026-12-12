@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 
 import { API_BASE, ApiError } from '../../shared/lib/api'
+import { button } from '../../shared/ui/styles'
 
 const CONFIRMATION = 'DELETE'
 
@@ -20,11 +21,6 @@ async function deleteAllData() {
     )
   }
 }
-
-const dangerButton =
-  'inline-flex h-9 cursor-pointer items-center rounded-lg border-0 bg-danger px-3.5 text-sm font-medium text-danger-fg transition-[background-color,transform] duration-150 hover:bg-danger-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50'
-const quietButton =
-  'inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-surface px-3.5 text-sm font-medium text-text transition-[background-color,transform] duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]'
 
 export function DangerZone() {
   const queryClient = useQueryClient()
@@ -69,7 +65,7 @@ export function DangerZone() {
         <button
           type="button"
           onClick={() => setConfirming(true)}
-          className={`${dangerButton} mt-4`}
+          className={`${button('danger')} mt-4`}
         >
           Delete all my data
         </button>
@@ -94,13 +90,17 @@ export function DangerZone() {
             className="h-9 w-full max-w-xs rounded-lg border border-border bg-bg px-3 font-sans text-base text-text outline-none focus-visible:border-danger"
           />
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={cancel} className={quietButton}>
+            <button
+              type="button"
+              onClick={cancel}
+              className={button('secondary')}
+            >
               Cancel
             </button>
             <button
               type="submit"
               disabled={typed !== CONFIRMATION || deletion.isPending}
-              className={dangerButton}
+              className={button('danger')}
             >
               {deletion.isPending ? 'Deleting…' : 'Delete everything'}
             </button>

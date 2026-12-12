@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
-import { LoadError, linkClass } from '../../shared/ui/LoadError'
+import { LoadError } from '../../shared/ui/LoadError'
 import { fetchRun, fetchRuns } from './api'
 import type { Job } from './api'
 import { CompareTable } from './CompareTable'
@@ -11,6 +11,7 @@ import { NewRunForm } from './NewRunForm'
 import { RunPicker } from './RunPicker'
 import { MAX_COMPARED, defaultSelection } from './runs'
 import { ApiError } from '../../shared/lib/api'
+import { link } from '../../shared/ui/styles'
 
 const toggleButton =
   'cursor-pointer rounded-md border-0 px-2.5 py-1 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
@@ -104,7 +105,7 @@ export function EvalsPage() {
           className="m-0 flex flex-wrap gap-x-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
         >
           Reconnect Google to see your evaluations.
-          <Link to="/settings" className={linkClass}>
+          <Link to="/settings" className={link}>
             Reconnect Google
           </Link>
         </p>

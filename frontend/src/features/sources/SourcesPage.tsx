@@ -5,8 +5,9 @@ import { Folder } from 'lucide-react'
 import { fetchSelectedFolders } from './api'
 import { SyncPanel } from './SyncPanel'
 import { useSync } from './useSync'
-import { LoadError, linkClass } from '../../shared/ui/LoadError'
+import { LoadError } from '../../shared/ui/LoadError'
 import { ApiError } from '../../shared/lib/api'
+import { link } from '../../shared/ui/styles'
 
 export function SourcesPage() {
   const folders = useQuery({
@@ -38,7 +39,7 @@ export function SourcesPage() {
           className="m-0 flex flex-wrap gap-x-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
         >
           Reconnect Google to manage your sources.
-          <Link to="/settings" className={linkClass}>
+          <Link to="/settings" className={link}>
             Reconnect Google
           </Link>
         </p>
@@ -73,7 +74,7 @@ export function SourcesPage() {
               >
                 Folders
               </h2>
-              <Link to="/sources/folders" className={linkClass}>
+              <Link to="/sources/folders" className={`${link} text-sm`}>
                 {hasFolders ? 'Change folders' : 'Choose folders and Docs'}
               </Link>
             </div>
