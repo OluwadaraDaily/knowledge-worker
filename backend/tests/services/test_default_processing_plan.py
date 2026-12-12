@@ -12,11 +12,13 @@ from app.core.config import get_settings
 from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
+from app.services.document_processing.plan_specs import (
+    ensure_default_processing_plan,
+    ensure_fixed_baseline_plan,
+)
 from app.services.document_processing.processing_plans import (
     ProcessingPlanError,
     activate_processing_plan,
-    ensure_default_processing_plan,
-    ensure_fixed_baseline_plan,
 )
 
 MODEL = "text-embedding-3-small"

@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 from app.services.document_processing.plan_indexing import EMBEDDING_MODELS
-from app.services.document_processing.processing_plans import PlanSpec
+from app.services.document_processing.plan_specs import PlanSpec
 from app.services.evaluation.execution import MAX_TOP_K, Strategy
 from app.services.evaluation.run_store import (
     RunMetrics,

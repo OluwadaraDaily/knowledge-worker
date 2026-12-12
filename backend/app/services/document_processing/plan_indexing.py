@@ -16,11 +16,8 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.services.document_processing.chunking import chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.document_processing.processing_plans import (
-    FIXED_TOKENS_METHOD,
-    PlanSpec,
-    find_plan,
-)
+from app.services.document_processing.plan_specs import PlanSpec, find_plan
+from app.services.document_processing.processing_plans import FIXED_TOKENS_METHOD
 
 logger = logging.getLogger(__name__)
 

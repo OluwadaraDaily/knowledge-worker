@@ -17,9 +17,9 @@ from app.db.session import get_engine
 from app.services.document_processing.chunking import BASELINE_FIXED_CONFIGURATIONS, chunker_for
 from app.services.document_processing.document_processing import create_document_chunk_set
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.document_processing.plan_specs import ensure_fixed_baseline_plan
 from app.services.document_processing.processing_plans import (
     ProcessingPlanError,
-    ensure_fixed_baseline_plan,
     get_active_processing_plan,
 )
 

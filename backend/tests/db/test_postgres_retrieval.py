@@ -31,7 +31,7 @@ from app.services.document_processing.plan_indexing import (
     estimate_indexing,
     index_plan,
 )
-from app.services.document_processing.processing_plans import (
+from app.services.document_processing.plan_specs import (
     PlanSpec,
     ensure_default_processing_plan,
     ensure_fixed_baseline_plan,

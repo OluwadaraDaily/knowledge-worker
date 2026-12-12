@@ -9,10 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_engine
-from app.services.document_processing.processing_plans import (
-    ProcessingPlanError,
-    ensure_default_processing_plan,
-)
+from app.services.document_processing.plan_specs import ensure_default_processing_plan
+from app.services.document_processing.processing_plans import ProcessingPlanError
 
 
 def main(

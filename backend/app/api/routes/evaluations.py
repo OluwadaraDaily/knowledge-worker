@@ -29,11 +29,8 @@ from app.services.document_processing.plan_indexing import (
     documents_needing_index,
     estimate_indexing,
 )
-from app.services.document_processing.processing_plans import (
-    ProcessingPlanError,
-    ensure_plan,
-    find_plan,
-)
+from app.services.document_processing.plan_specs import ensure_plan, find_plan
+from app.services.document_processing.processing_plans import ProcessingPlanError
 from app.services.evaluation.background_jobs import index_plan_job, run_evaluation_job
 from app.services.evaluation.datasets import (
     EvaluationDatasetError,
