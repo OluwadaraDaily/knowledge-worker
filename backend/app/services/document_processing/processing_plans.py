@@ -145,79 +145,6 @@ def activate_processing_plan(session: Session, plan_id: UUID) -> ProcessingPlan:
     return plan
 
 
-def ensure_default_processing_plan(
-    session: Session, *, embedding_model: str, embedding_dimensions: int
-) -> DefaultProcessingPlan:
-    """Create or reuse the heading-aware default plan for the configured embeddings."""
-    chunking_name = f"heading-aware-{DEFAULT_HEADING_AWARE_MAX_TOKENS}"
-    embedding_name = f"{embedding_model}-{embedding_dimensions}"
-    plan_name = f"{chunking_name}--{embedding_name}"
-    validate_embedding_method(
-        name=embedding_name, model=embedding_model, dimensions=embedding_dimensions
-    )
-    if len(plan_name) > NAME_MAX_LENGTH:
-        raise ProcessingPlanError("Embedding model name is too long for a processing plan name")
-
-    created: list[str] = []
-    chunking_method = _find_by_name(session, ChunkingMethod, chunking_name)
-    if chunking_method is None:
-        chunking_method = create_chunking_method(
-            session,
-            name=chunking_name,
-            method=HEADING_AWARE_METHOD,
-            chunk_size=DEFAULT_HEADING_AWARE_MAX_TOKENS,
-            chunk_overlap=None,
-        )
-        created.append("chunking method")
-    elif (
-        chunking_method.method,
-        chunking_method.chunk_size,
-        chunking_method.chunk_overlap,
-    ) != (HEADING_AWARE_METHOD, DEFAULT_HEADING_AWARE_MAX_TOKENS, None):
-        raise ProcessingPlanError(f"Chunking method {chunking_name!r} has different settings")
-
-    embedding_method = _find_by_name(session, EmbeddingMethod, embedding_name)
-    if embedding_method is None:
-        embedding_method = create_embedding_method(
-            session, name=embedding_name, model=embedding_model, dimensions=embedding_dimensions
-        )
-        created.append("embedding method")
-    elif (embedding_method.model, embedding_method.dimensions) != (
-        embedding_model,
-        embedding_dimensions,
-    ):
-        raise ProcessingPlanError(f"Embedding method {embedding_name!r} has different settings")
-
-    plan = _find_by_name(session, ProcessingPlan, plan_name)
-    if plan is None:
-        plan = create_processing_plan(
-            session,
-            name=plan_name,
-            chunking_method_id=chunking_method.id,
-            embedding_method_id=embedding_method.id,
-        )
-        created.append("processing plan")
-    elif (plan.chunking_method_id, plan.embedding_method_id) != (
-        chunking_method.id,
-        embedding_method.id,
-    ):
-        raise ProcessingPlanError(f"Processing plan {plan_name!r} uses different methods")
-
-    active_plan = session.scalar(select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True)))
-    replaced_plan_name = None
-    if active_plan is None or active_plan.id != plan.id:
-        replaced_plan_name = active_plan.name if active_plan is not None else None
-        plan = activate_processing_plan(session, plan.id)
-
-    return DefaultProcessingPlan(
-        plan=plan,
-        chunking_method=chunking_method,
-        embedding_method=embedding_method,
-        created=tuple(created),
-        replaced_plan_name=replaced_plan_name,
-    )
-
-
 @dataclass(frozen=True)
 class PlanSpec:
     """A chunking setup plus an embedding model; names follow the plans made so far."""
@@ -249,6 +176,53 @@ def find_plan(session: Session, spec: PlanSpec) -> ProcessingPlan | None:
 
 def ensure_plan(session: Session, spec: PlanSpec) -> ProcessingPlan:
     """Create or reuse the methods and the (inactive) plan this spec describes."""
+    plan, _chunking_method, _embedding_method, _created = _ensure_rows(session, spec)
+    return plan
+
+
+def ensure_default_processing_plan(
+    session: Session, *, embedding_model: str, embedding_dimensions: int
+) -> DefaultProcessingPlan:
+    """Create or reuse the heading-aware default plan for the configured embeddings."""
+    spec = PlanSpec(
+        HEADING_AWARE_METHOD,
+        DEFAULT_HEADING_AWARE_MAX_TOKENS,
+        None,
+        embedding_model,
+        embedding_dimensions,
+    )
+    validate_embedding_method(
+        name=spec.embedding_name, model=embedding_model, dimensions=embedding_dimensions
+    )
+    if len(spec.plan_name) > NAME_MAX_LENGTH:
+        raise ProcessingPlanError("Embedding model name is too long for a processing plan name")
+
+    plan, chunking_method, embedding_method, created = _ensure_rows(session, spec)
+
+    active_plan = session.scalar(select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True)))
+    replaced_plan_name = None
+    if active_plan is None or active_plan.id != plan.id:
+        replaced_plan_name = active_plan.name if active_plan is not None else None
+        plan = activate_processing_plan(session, plan.id)
+
+    return DefaultProcessingPlan(
+        plan=plan,
+        chunking_method=chunking_method,
+        embedding_method=embedding_method,
+        created=created,
+        replaced_plan_name=replaced_plan_name,
+    )
+
+
+def _ensure_rows(
+    session: Session, spec: PlanSpec
+) -> tuple[ProcessingPlan, ChunkingMethod, EmbeddingMethod, tuple[str, ...]]:
+    """Find or create the spec's chunking method, embedding method and plan.
+
+    Returns them with the names of the rows it had to create. Refuses a same-named row
+    with other settings rather than mixing the two.
+    """
+    created: list[str] = []
     overlap = spec.chunk_overlap if spec.method == FIXED_TOKENS_METHOD else None
     chunking_method = _find_by_name(session, ChunkingMethod, spec.chunking_name)
     if chunking_method is None:
@@ -259,6 +233,7 @@ def ensure_plan(session: Session, spec: PlanSpec) -> ProcessingPlan:
             chunk_size=spec.chunk_size,
             chunk_overlap=overlap,
         )
+        created.append("chunking method")
     elif (chunking_method.method, chunking_method.chunk_size, chunking_method.chunk_overlap) != (
         spec.method,
         spec.chunk_size,
@@ -271,6 +246,7 @@ def ensure_plan(session: Session, spec: PlanSpec) -> ProcessingPlan:
         embedding_method = create_embedding_method(
             session, name=spec.embedding_name, model=spec.model, dimensions=spec.dimensions
         )
+        created.append("embedding method")
     elif (embedding_method.model, embedding_method.dimensions) != (spec.model, spec.dimensions):
         raise ProcessingPlanError(
             f"Embedding method {spec.embedding_name!r} has different settings"
@@ -278,18 +254,19 @@ def ensure_plan(session: Session, spec: PlanSpec) -> ProcessingPlan:
 
     plan = find_plan(session, spec)
     if plan is None:
-        return create_processing_plan(
+        plan = create_processing_plan(
             session,
             name=spec.plan_name,
             chunking_method_id=chunking_method.id,
             embedding_method_id=embedding_method.id,
         )
-    if (plan.chunking_method_id, plan.embedding_method_id) != (
+        created.append("processing plan")
+    elif (plan.chunking_method_id, plan.embedding_method_id) != (
         chunking_method.id,
         embedding_method.id,
     ):
         raise ProcessingPlanError(f"Processing plan {spec.plan_name!r} uses different methods")
-    return plan
+    return plan, chunking_method, embedding_method, tuple(created)
 
 
 def ensure_fixed_baseline_plan(
