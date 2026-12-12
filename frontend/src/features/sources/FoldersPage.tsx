@@ -1,7 +1,7 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
 
-import { FolderPicker } from './FolderPicker'
+import { FolderPicker } from './folder-picker/FolderPicker'
 import { useSync } from './useSync'
 
 export function FoldersPage() {
