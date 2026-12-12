@@ -13,8 +13,8 @@ from app.db.models.sync_state import SyncState
 from app.integrations.google.client import GoogleApiError
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.document_discovery import is_in_selected_folders
+from app.services.google_drive.drive_changes import list_all_drive_changes
 from app.services.google_drive.folder_selection import list_selected_folders
-from app.services.google_drive.google_connections import list_all_drive_changes
 from app.services.synchronization.batch_processing import process_documents
 from app.services.synchronization.document_sync import remove_documents
 from app.services.synchronization.drive_scope import folder_parents, picked_document_ids, root_id

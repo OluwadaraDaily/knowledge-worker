@@ -12,8 +12,8 @@ from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import GoogleCredentialError
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.document_discovery import discover_selected_google_docs
+from app.services.google_drive.drive_changes import fetch_drive_start_page_token
 from app.services.google_drive.folder_selection import list_selected_folders
-from app.services.google_drive.google_connections import fetch_drive_start_page_token
 from app.services.synchronization.batch_processing import process_documents
 from app.services.synchronization.document_sync import remove_unlisted_documents
 from app.services.synchronization.drive_scope import folder_parents, root_id, with_picked_docs

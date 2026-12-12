@@ -9,13 +9,13 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.integrations.google.interfaces import GoogleDriveFile, GoogleDriveFolder
 from app.services.google_drive import document_discovery as document_discovery_module
+from app.services.google_drive.drive_documents import GoogleDriveDocumentsResult
 from app.services.google_drive.folder_selection import (
     FolderSelectionValidationError,
     list_selected_folders,
     replace_selected_folders,
     validate_selected_folders,
 )
-from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
 
 
 class ScalarResult:

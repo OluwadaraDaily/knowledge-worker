@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.interfaces import GoogleDriveFile, GoogleDriveFolder
-from app.services.google_drive.google_connections import (
+from app.services.google_drive.drive_listing import (
     DriveListing,
     fetch_drive_root_folder_id,
     list_all_google_drive_folders,

@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
+from app.services.google_drive.drive_documents import GoogleDriveDocumentsResult
 from app.services.synchronization import drive_scope
 from app.services.synchronization.drive_scope import with_picked_docs
 from tests.services.synchronization.fakes import FakeSession, connection, drive_file, pick

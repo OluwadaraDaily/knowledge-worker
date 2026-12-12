@@ -7,13 +7,13 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.services.google_drive.document_picks import list_picked_documents
+from app.services.google_drive.drive_documents import (
+    GoogleDriveDocumentsResult,
+    fetch_picked_google_docs,
+)
 from app.services.google_drive.folder_cache import (
     cached_drive_root_id,
     cached_google_drive_folders,
-)
-from app.services.google_drive.google_connections import (
-    GoogleDriveDocumentsResult,
-    fetch_picked_google_docs,
 )
 
 

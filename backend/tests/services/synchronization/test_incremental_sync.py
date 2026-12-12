@@ -14,7 +14,7 @@ from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveChange, GoogleDriveFile, GoogleDriveFolder
 from app.services.auth.credentials import GoogleCredentialError
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
+from app.services.google_drive.drive_documents import GoogleDriveDocumentsResult
 from app.services.synchronization import (
     batch_processing,
     drive_scope,

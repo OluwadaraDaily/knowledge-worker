@@ -7,7 +7,7 @@ from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDocsDocumentFetcher, GoogleDriveFile
-from app.services.google_drive.google_connections import fetch_google_document
+from app.services.google_drive.drive_documents import fetch_google_document
 from app.services.ingestion.document_classification import (
     DeterministicDocumentClassifier,
     DocumentClassifier,

@@ -16,7 +16,7 @@ from app.db.models.sync_state import SyncState
 from app.integrations.google.client import GoogleApiError
 from app.integrations.google.interfaces import GoogleDriveFolder
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.google_drive.google_connections import GoogleDriveDocumentsResult
+from app.services.google_drive.drive_documents import GoogleDriveDocumentsResult
 from app.services.ingestion.document_ingestion import DocumentIngestionResult
 from app.services.synchronization import batch_processing, document_sync, drive_scope, full_sync
 from app.services.synchronization.full_sync import run_initial_sync

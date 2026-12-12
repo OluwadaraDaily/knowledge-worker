@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
 from app.integrations.google.interfaces import GoogleDriveFile
-from app.services.google_drive.google_connections import (
+from app.services.google_drive.drive_documents import (
     GoogleDriveDocumentsResult,
     list_google_drive_documents_with_status,
 )
