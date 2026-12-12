@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -18,6 +20,10 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.document_processing.processing_plans import (
+    ProcessingPlanError,
+    get_active_processing_plan,
+)
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.metadata_retrieval import search_by_metadata
@@ -25,6 +31,28 @@ from app.services.retrieval.retrieval_results import normalize_result
 from app.services.retrieval.vector_retrieval import search_by_vector
 
 search_router = APIRouter(prefix="/search")
+
+
+def _processing_plan(session: Session, processing_plan_id: UUID) -> ProcessingPlan:
+    processing_plan = session.scalar(
+        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
+    )
+    if processing_plan is None:
+        raise HTTPException(status_code=404, detail="Processing plan was not found")
+    return processing_plan
+
+
+@contextmanager
+def _search_errors(name: str, *, unavailable: type[Exception] = Exception) -> Iterator[None]:
+    """Turn bad input into 422 and backend failures into a 503 that hides their details."""
+    try:
+        yield
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except unavailable as error:
+        raise HTTPException(
+            status_code=503, detail=f"{name} search is temporarily unavailable"
+        ) from error
 
 
 @search_router.get(
@@ -36,11 +64,10 @@ def active_processing_plan(
     session: Annotated[Session, Depends(get_session)],
     _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
 ) -> ActiveProcessingPlanResponse:
-    processing_plan = session.scalar(
-        select(ProcessingPlan).where(ProcessingPlan.is_active.is_(True))
-    )
-    if processing_plan is None:
-        raise HTTPException(status_code=404, detail="No active processing plan is available")
+    try:
+        processing_plan = get_active_processing_plan(session)
+    except ProcessingPlanError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
     return ActiveProcessingPlanResponse(id=processing_plan.id, name=processing_plan.name)
 
 
@@ -57,12 +84,8 @@ def vector_search(
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    processing_plan = session.scalar(
-        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
-    )
-    if processing_plan is None:
-        raise HTTPException(status_code=404, detail="Processing plan was not found")
-    try:
+    processing_plan = _processing_plan(session, processing_plan_id)
+    with _search_errors("Vector"):  # database and embedding-provider failures alike
         results = search_by_vector(
             session,
             connection.user_id,
@@ -71,12 +94,6 @@ def vector_search(
             provider,
             top_k=top_k,
         )
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except Exception as error:  # database and embedding-provider failures alike
-        raise HTTPException(
-            status_code=503, detail="Vector search is temporarily unavailable"
-        ) from error
     return [search_response(normalize_result(result, "vector")) for result in results]
 
 
@@ -92,12 +109,8 @@ def keyword_search(
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    processing_plan = session.scalar(
-        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
-    )
-    if processing_plan is None:
-        raise HTTPException(status_code=404, detail="Processing plan was not found")
-    try:
+    processing_plan = _processing_plan(session, processing_plan_id)
+    with _search_errors("Keyword", unavailable=SQLAlchemyError):
         results = search_by_keyword(
             session,
             connection.user_id,
@@ -105,12 +118,6 @@ def keyword_search(
             processing_plan,
             top_k=top_k,
         )
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except SQLAlchemyError as error:
-        raise HTTPException(
-            status_code=503, detail="Keyword search is temporarily unavailable"
-        ) from error
     return [search_response(normalize_result(result, "keyword")) for result in results]
 
 
@@ -127,12 +134,8 @@ def hybrid_search(
     query: str = Query(min_length=1, max_length=4000),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    processing_plan = session.scalar(
-        select(ProcessingPlan).where(ProcessingPlan.id == processing_plan_id)
-    )
-    if processing_plan is None:
-        raise HTTPException(status_code=404, detail="Processing plan was not found")
-    try:
+    processing_plan = _processing_plan(session, processing_plan_id)
+    with _search_errors("Hybrid"):  # database and embedding-provider failures alike
         results = search_hybrid(
             session,
             connection.user_id,
@@ -141,12 +144,6 @@ def hybrid_search(
             provider,
             top_k=top_k,
         )
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except Exception as error:  # database and embedding-provider failures alike
-        raise HTTPException(
-            status_code=503, detail="Hybrid search is temporarily unavailable"
-        ) from error
     return [search_response(normalize_result(result, "hybrid")) for result in results]
 
 
@@ -167,7 +164,7 @@ def metadata_search(
     descending: bool = True,
     limit: int = Query(default=10, ge=1, le=100),
 ) -> list[SearchResponse]:
-    try:
+    with _search_errors("Metadata", unavailable=SQLAlchemyError):
         results = search_by_metadata(
             session,
             connection.user_id,
@@ -180,10 +177,4 @@ def metadata_search(
             descending=descending,
             limit=limit,
         )
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except SQLAlchemyError as error:
-        raise HTTPException(
-            status_code=503, detail="Metadata search is temporarily unavailable"
-        ) from error
     return [search_response(normalize_result(result, "metadata")) for result in results]
