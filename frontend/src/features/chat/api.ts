@@ -1,10 +1,5 @@
 import { API_BASE, ApiError } from '../../shared/lib/api'
-import type { ChatResponse } from './types'
-
-export type ActiveProcessingPlan = {
-  id: string
-  name: string
-}
+import type { ActiveProcessingPlan, ChatResponse } from './types'
 
 export const DEFAULT_ERROR = 'Something went wrong while answering.'
 export const RECONNECT_ERROR = 'Reconnect Google to ask questions.'

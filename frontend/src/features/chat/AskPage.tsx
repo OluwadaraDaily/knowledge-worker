@@ -1,121 +1,10 @@
-import { Link } from '@tanstack/react-router'
-import { AlertCircle } from 'lucide-react'
-import { useEffect, useState } from 'react'
-
-import { Answer } from './Answer'
-import {
-  DEFAULT_ERROR,
-  requestActiveProcessingPlan,
-  requestAnswer,
-} from './api'
-import type { ActiveProcessingPlan } from './api'
+import { AnswerView } from './AnswerView'
 import { Composer } from './Composer'
-import { ApiError } from '../../shared/lib/api'
-import type { ChatResponse } from './types'
-import { link, linkButton } from '../../shared/ui/styles'
-
-type PlanState =
-  | { status: 'loading' }
-  | { status: 'ready'; plan: ActiveProcessingPlan }
-  | { status: 'error'; error: ApiError | null }
-
-type AnswerState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'answered'; response: ChatResponse }
-  | { status: 'error'; message: string }
-
-function SetupNotice({ error }: { error: ApiError | null }) {
-  const action =
-    error?.status === 401 ? (
-      <Link to="/settings" className={link}>
-        Reconnect Google
-      </Link>
-    ) : error?.status === 404 ? (
-      <Link to="/sources/folders" className={link}>
-        Review folders
-      </Link>
-    ) : null
-
-  return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
-    >
-      <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-      <span>{error?.message ?? 'Could not check your documents.'}</span>
-      {action}
-    </div>
-  )
-}
-
-function Thinking() {
-  return (
-    <div role="status" className="flex flex-col gap-2.5">
-      <span className="text-sm text-muted">Searching your documents…</span>
-      {['w-full', 'w-11/12', 'w-2/3'].map((width) => (
-        <span
-          key={width}
-          aria-hidden="true"
-          className={`h-3 ${width} animate-pulse rounded bg-hover motion-reduce:animate-none`}
-        />
-      ))}
-    </div>
-  )
-}
+import { SetupNotice } from './SetupNotice'
+import { useAsk } from './useAsk'
 
 export function AskPage() {
-  const [plan, setPlan] = useState<PlanState>({ status: 'loading' })
-  const [question, setQuestion] = useState('')
-  const [askedQuestion, setAskedQuestion] = useState('')
-  const [answer, setAnswer] = useState<AnswerState>({ status: 'idle' })
-
-  useEffect(() => {
-    const controller = new AbortController()
-    requestActiveProcessingPlan(controller.signal).then(
-      (activePlan) => setPlan({ status: 'ready', plan: activePlan }),
-      (error: unknown) => {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          return
-        }
-        setPlan({
-          status: 'error',
-          error: error instanceof ApiError ? error : null,
-        })
-      },
-    )
-    return () => controller.abort()
-  }, [])
-
-  async function ask(text: string) {
-    if (plan.status !== 'ready') return
-    setAskedQuestion(text)
-    setAnswer({ status: 'loading' })
-    try {
-      const response = await requestAnswer(text, plan.plan.id)
-      setAnswer({ status: 'answered', response })
-      // Cleared only on success; after a failure the text stays for a retry.
-      setQuestion('')
-    } catch (error) {
-      setAnswer({
-        status: 'error',
-        message: error instanceof Error ? error.message : DEFAULT_ERROR,
-      })
-    }
-  }
-
-  const composer = (
-    <Composer
-      value={question}
-      onChange={setQuestion}
-      onSubmit={() => void ask(question.trim())}
-      disabled={plan.status !== 'ready'}
-      busy={answer.status === 'loading'}
-      placeholder={
-        askedQuestion ? 'Ask a follow-up question' : 'Ask about your documents'
-      }
-    />
-  )
+  const { plan, question, setQuestion, askedQuestion, answer, ask } = useAsk()
 
   // One tree for both layouts so the composer is never remounted (keeps focus).
   return (
@@ -127,40 +16,11 @@ export function AskPage() {
       }
     >
       {askedQuestion ? (
-        <article className="flex flex-1 flex-col gap-6 pt-6 pb-8 md:pt-10">
-          <h1 className="m-0 text-xl font-semibold tracking-tight text-text md:text-2xl">
-            {askedQuestion}
-          </h1>
-
-          {answer.status === 'loading' && <Thinking />}
-
-          {answer.status === 'error' && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted"
-            >
-              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-              <span>{answer.message}</span>
-              <button
-                type="button"
-                onClick={() => void ask(askedQuestion)}
-                className={linkButton}
-              >
-                Try again
-              </button>
-            </div>
-          )}
-
-          {answer.status === 'answered' &&
-            (answer.response.status === 'answered' ? (
-              <Answer response={answer.response} />
-            ) : (
-              <p className="m-0 text-base leading-7 text-muted">
-                I couldn&apos;t find enough in your documents to answer this.
-                Try rephrasing, or check that the right folders are indexed.
-              </p>
-            ))}
-        </article>
+        <AnswerView
+          question={askedQuestion}
+          answer={answer}
+          onRetry={() => void ask(askedQuestion)}
+        />
       ) : (
         <h1 className="m-0 mb-6 text-center text-2xl font-medium tracking-tight text-text md:text-3xl">
           What do you want to know?
@@ -173,7 +33,18 @@ export function AskPage() {
             <SetupNotice error={plan.error} />
           </div>
         )}
-        {composer}
+        <Composer
+          value={question}
+          onChange={setQuestion}
+          onSubmit={() => void ask(question.trim())}
+          disabled={plan.status !== 'ready'}
+          busy={answer.status === 'loading'}
+          placeholder={
+            askedQuestion
+              ? 'Ask a follow-up question'
+              : 'Ask about your documents'
+          }
+        />
       </div>
     </div>
   )

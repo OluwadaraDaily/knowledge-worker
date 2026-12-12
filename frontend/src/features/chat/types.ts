@@ -1,3 +1,10 @@
+import type { ApiError } from '../../shared/lib/api'
+
+export type ActiveProcessingPlan = {
+  id: string
+  name: string
+}
+
 export type ChatSource = {
   source_id: string
   document_id: string
@@ -19,3 +26,14 @@ export type ChatResponse = {
   citations: ChatCitation[]
   sources: ChatSource[]
 }
+
+export type PlanState =
+  | { status: 'loading' }
+  | { status: 'ready'; plan: ActiveProcessingPlan }
+  | { status: 'error'; error: ApiError | null }
+
+export type AnswerState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'answered'; response: ChatResponse }
+  | { status: 'error'; message: string }
