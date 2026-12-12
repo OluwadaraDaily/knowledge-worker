@@ -1,4 +1,3 @@
-import logging
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -14,7 +13,7 @@ from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.indexed_folder import IndexedFolder
 from app.db.models.sync_run import SyncRun
-from app.db.session import get_engine, get_session
+from app.db.session import get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.google_drive.document_picks import (
     list_picked_documents,
@@ -36,14 +35,12 @@ from app.services.google_drive.folder_selection import (
     replace_selected_folders,
     validate_selected_folders,
 )
-from app.services.synchronization.incremental_sync import run_sync
+from app.services.synchronization.background import run_sync_in_background
 from app.services.synchronization.run_lifecycle import (
     SyncAlreadyRunningError,
     create_sync_run,
     find_live_sync_run,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class GoogleFolderTreeResponse(BaseModel):
@@ -121,17 +118,6 @@ def _sync_run_response(run: object) -> SyncRunResponse:
     return SyncRunResponse.model_validate(run, from_attributes=True)
 
 
-def _run_sync_in_background(run_id: UUID, connection_id: UUID, provider: EmbeddingProvider) -> None:
-    """Process a created run with its own session; the request's session is closed."""
-    with Session(get_engine()) as session:
-        run = session.get(SyncRun, run_id)
-        connection = session.get(GoogleConnection, connection_id)
-        if run is None or connection is None:
-            logger.error("Sync run %s could not start: run or connection is missing", run_id)
-            return
-        run_sync(session, get_settings(), connection, provider, run)
-
-
 @google_drive_router.post(
     "/sync",
     response_model=SyncRunResponse,
@@ -150,7 +136,7 @@ def start_google_drive_sync(
         raise HTTPException(status_code=409, detail=str(error)) from error
     # shortcut: in-process background task; a server restart interrupts the run (it is
     # marked failed on the next start). Move to a job queue if syncs must survive restarts.
-    background_tasks.add_task(_run_sync_in_background, run.id, connection.id, provider)
+    background_tasks.add_task(run_sync_in_background, run.id, connection.id, provider)
     return _sync_run_response(run)
 
 

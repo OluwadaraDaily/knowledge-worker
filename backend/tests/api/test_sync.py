@@ -13,6 +13,7 @@ from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.session import get_session
 from app.main import create_app
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.synchronization import background as sync_background
 from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError
 
 
@@ -81,7 +82,7 @@ def test_start_sync_returns_the_pending_run_and_processes_it_in_the_background(
     scheduled: list[tuple[object, ...]] = []
     monkeypatch.setattr(google_drive_module, "create_sync_run", lambda _session, _user: run)
     monkeypatch.setattr(
-        google_drive_module, "_run_sync_in_background", lambda *args: scheduled.append(args)
+        google_drive_module, "run_sync_in_background", lambda *args: scheduled.append(args)
     )
 
     response = _client_call(SyncSession(connection), "POST", "/api/v1/drive/sync", connection)
@@ -157,15 +158,15 @@ def test_background_sync_processes_the_created_run_with_its_own_session(
         def get(self, model: type, _id: UUID) -> object:
             return run if model is SyncRun else connection
 
-    monkeypatch.setattr(google_drive_module, "get_engine", lambda: object())
-    monkeypatch.setattr(google_drive_module, "Session", BackgroundSession)
+    monkeypatch.setattr(sync_background, "get_engine", lambda: object())
+    monkeypatch.setattr(sync_background, "Session", BackgroundSession)
     monkeypatch.setattr(
-        google_drive_module,
+        sync_background,
         "run_sync",
         lambda _session, _settings, conn, _provider, given_run: processed.append((conn, given_run)),
     )
 
-    google_drive_module._run_sync_in_background(
+    sync_background.run_sync_in_background(
         run.id, connection.id, cast(EmbeddingProvider, FakeProvider())
     )
 

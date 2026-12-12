@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.db.session import get_session
 from app.main import create_app
 from app.services.document_processing.processing_plans import ProcessingPlanError
+from app.services.evaluation import background_jobs as background_jobs_module
 from app.services.evaluation import jobs as jobs_module
 
 QUESTION = {
@@ -241,8 +242,8 @@ def start_client(
     (evals_dir / "my-docs.jsonl").write_text(
         json.dumps(QUESTION) + "\n" + json.dumps({**QUESTION, "id": "q-02"}) + "\n"
     )
-    monkeypatch.setattr(evaluations_module, "Session", StartSession)
-    monkeypatch.setattr(evaluations_module, "get_engine", lambda: None)
+    monkeypatch.setattr(background_jobs_module, "Session", StartSession)
+    monkeypatch.setattr(background_jobs_module, "get_engine", lambda: None)
     monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: "sk-test")
     app = create_app()
     app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
@@ -281,7 +282,7 @@ def test_starting_a_run_saves_it_in_the_background_and_reports_progress(
             on_question()
         return evals_dir / "runs" / "20261204T150000Z-my-docs-heading-aware-800-vector", None
 
-    monkeypatch.setattr(evaluations_module, "execute_run", fake_execute)
+    monkeypatch.setattr(background_jobs_module, "execute_run", fake_execute)
 
     started = _start(start_client)
 
@@ -349,7 +350,7 @@ def test_vector_runs_need_an_embedding_key_but_keyword_runs_do_not(
 ) -> None:
     monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: None)
     monkeypatch.setattr(
-        evaluations_module,
+        background_jobs_module,
         "execute_run",
         lambda *_args, **_kwargs: (evals_dir / "runs" / "20261204T150000Z-x", None),
     )
@@ -368,7 +369,7 @@ def test_a_run_that_cannot_finish_is_reported_without_its_error_text(
     def explode(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("question text that must not leak")
 
-    monkeypatch.setattr(evaluations_module, "execute_run", explode)
+    monkeypatch.setattr(background_jobs_module, "execute_run", explode)
 
     job = _start(start_client).json()
     failed = start_client.get(f"/api/v1/evals/jobs/{job['id']}").json()
@@ -404,8 +405,8 @@ def plan_client(no_jobs: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[Test
     monkeypatch.setattr(
         evaluations_module, "ensure_plan", lambda *_args: SimpleNamespace(id=PLAN_ID)
     )
-    monkeypatch.setattr(evaluations_module, "Session", StartSession)
-    monkeypatch.setattr(evaluations_module, "get_engine", lambda: None)
+    monkeypatch.setattr(background_jobs_module, "Session", StartSession)
+    monkeypatch.setattr(background_jobs_module, "get_engine", lambda: None)
     app = create_app()
     app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
     app.dependency_overrides[get_session] = lambda: StartSession()
@@ -450,7 +451,7 @@ def test_indexing_a_plan_runs_in_the_background_and_counts_failed_documents(
         on_document(True)
         return 1
 
-    monkeypatch.setattr(evaluations_module, "index_plan", fake_index)
+    monkeypatch.setattr(background_jobs_module, "index_plan", fake_index)
 
     started = plan_client.post("/api/v1/evals/plans", json=SPEC)
 

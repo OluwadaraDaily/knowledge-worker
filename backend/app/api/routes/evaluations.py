@@ -1,6 +1,4 @@
-import logging
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -16,13 +14,12 @@ from app.db.models.document import Document
 from app.db.models.document_chunk_set import DocumentChunkSet
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
-from app.db.session import get_engine, get_session
+from app.db.session import get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.document_processing.plan_indexing import (
     EMBEDDING_MODELS,
     documents_needing_index,
     estimate_indexing,
-    index_plan,
 )
 from app.services.document_processing.processing_plans import (
     PlanSpec,
@@ -30,20 +27,18 @@ from app.services.document_processing.processing_plans import (
     ensure_plan,
     find_plan,
 )
+from app.services.evaluation.background_jobs import index_plan_job, run_evaluation_job
 from app.services.evaluation.datasets import (
-    EvaluationDataset,
     EvaluationDatasetError,
     load_evaluation_dataset,
 )
-from app.services.evaluation.execution import MAX_TOP_K, Strategy, execute_run
+from app.services.evaluation.execution import MAX_TOP_K, Strategy
 from app.services.evaluation.jobs import (
     Job,
     JobAlreadyRunningError,
     active_job,
     fail_job,
-    finish_job,
     get_job,
-    record_progress,
     start_job,
 )
 from app.services.evaluation.run_store import (
@@ -57,8 +52,6 @@ from app.services.evaluation.run_store import (
     load_run_questions,
 )
 from app.services.synchronization.run_lifecycle import find_live_sync_run
-
-logger = logging.getLogger(__name__)
 
 
 class DatasetResponse(BaseModel):
@@ -272,43 +265,6 @@ def _job_response(job: Job) -> JobResponse:
     return JobResponse.model_validate(job, from_attributes=True)
 
 
-def _run_in_background(
-    job_id: str,
-    user_id: UUID,
-    path: Path,
-    dataset: EvaluationDataset,
-    plan_id: UUID,
-    strategy: Strategy,
-    top_k: int,
-    provider: EmbeddingProvider | None,
-) -> None:
-    """Run with its own session (the request's is closed) and record the outcome."""
-    try:
-        with Session(get_engine()) as session:
-            plan = session.get(ProcessingPlan, plan_id)
-            if plan is None:
-                fail_job(job_id, "The processing plan no longer exists.")
-                return
-            run_dir, _metrics = execute_run(
-                session,
-                user_id,
-                path,
-                dataset,
-                plan,
-                strategy,
-                top_k,
-                provider,
-                on_question=lambda: record_progress(job_id),
-            )
-    except Exception:
-        # Failed questions are recorded inside the run; reaching here means nothing was saved.
-        logger.exception("Evaluation job %s failed", job_id)
-        fail_job(job_id, "The evaluation could not be completed. Check the backend log.")
-        return
-    finish_job(job_id, run_dir.name)
-    logger.info("Evaluation job %s saved run %s", job_id, run_dir.name)
-
-
 @evaluations_router.post(
     "/runs",
     response_model=JobResponse,
@@ -344,7 +300,7 @@ def start_run(
         raise HTTPException(status_code=409, detail=str(error)) from error
     # shortcut: in-process background task; see the note in evaluation/jobs.py.
     background_tasks.add_task(
-        _run_in_background,
+        run_evaluation_job,
         job.id,
         connection.user_id,
         path,
@@ -441,31 +397,6 @@ def estimate_plan(
     )
 
 
-def _index_in_background(
-    job_id: str, user_id: UUID, plan_id: UUID, provider: EmbeddingProvider
-) -> None:
-    """Index with its own session (the request's is closed) and record the outcome."""
-    try:
-        with Session(get_engine()) as session:
-            plan = session.get(ProcessingPlan, plan_id)
-            if plan is None:
-                fail_job(job_id, "The processing plan no longer exists.")
-                return
-            index_plan(
-                session,
-                user_id,
-                plan,
-                provider,
-                on_document=lambda failed: record_progress(job_id, failed=failed),
-            )
-    except Exception:
-        # Per-document failures are counted inside; reaching here means the run stopped.
-        logger.exception("Indexing job %s failed", job_id)
-        fail_job(job_id, "Indexing stopped before it finished. Check the backend log.")
-        return
-    finish_job(job_id, str(plan_id))
-
-
 @evaluations_router.post(
     "/plans",
     response_model=JobResponse,
@@ -498,5 +429,5 @@ def index_new_plan(
         fail_job(job.id, str(error))
         raise HTTPException(status_code=409, detail=str(error)) from error
     # shortcut: in-process background task; see the note in evaluation/jobs.py.
-    background_tasks.add_task(_index_in_background, job.id, connection.user_id, plan.id, provider)
+    background_tasks.add_task(index_plan_job, job.id, connection.user_id, plan.id, provider)
     return _job_response(job)
