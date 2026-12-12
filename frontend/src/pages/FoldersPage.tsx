@@ -19,7 +19,7 @@ export function FoldersPage() {
           Sources
         </Link>
         <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">
-          Choose folders
+          Choose folders and Docs
         </h1>
         <p className="m-0 mt-1 max-w-prose text-base text-muted">
           Everything inside a selected folder is included. Only folders you own

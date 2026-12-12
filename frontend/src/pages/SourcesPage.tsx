@@ -74,7 +74,7 @@ export function SourcesPage() {
                 Folders
               </h2>
               <Link to="/sources/folders" className={linkClass}>
-                {hasFolders ? 'Change folders' : 'Choose folders'}
+                {hasFolders ? 'Change folders' : 'Choose folders and Docs'}
               </Link>
             </div>
             {folders.isPending ? (
@@ -102,8 +102,8 @@ export function SourcesPage() {
               </ul>
             ) : (
               <p className="m-0 text-sm text-muted">
-                No folders selected yet. Choose folders, then sync to make their
-                documents searchable.
+                No folders selected yet. Choose folders and Docs, then sync to
+                make their documents searchable.
               </p>
             )}
           </section>

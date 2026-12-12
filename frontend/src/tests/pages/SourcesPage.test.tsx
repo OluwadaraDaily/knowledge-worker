@@ -194,7 +194,7 @@ describe('SourcesPage', () => {
 
     expect(await screen.findByText('Not synced yet')).toBeVisible()
     expect(
-      await screen.findByRole('link', { name: 'Choose folders' }),
+      await screen.findByRole('link', { name: 'Choose folders and Docs' }),
     ).toBeVisible()
     expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled()
   })

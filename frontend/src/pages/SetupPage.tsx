@@ -23,7 +23,7 @@ import { ThemeToggle } from '../theme/ThemeToggle'
 type Step = 1 | 2 | 3
 const STEPS: { step: Step; label: string }[] = [
   { step: 1, label: 'Connect Google' },
-  { step: 2, label: 'Choose folders' },
+  { step: 2, label: 'Choose folders and Docs' },
   { step: 3, label: 'Index documents' },
 ]
 
@@ -169,7 +169,7 @@ export function SetupPage() {
   } else if (current === 2) {
     body = (
       <>
-        <StepHeading title="Choose folders">
+        <StepHeading title="Choose folders and Docs">
           Pick the folders to search. Everything inside a selected folder is
           included.
         </StepHeading>

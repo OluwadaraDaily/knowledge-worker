@@ -5,7 +5,7 @@ Ask questions about your own Google Docs and get answers with links to the Docs 
 ## What it does
 
 - **Connect Google** with read-only Drive and Docs access.
-- **Choose folders** in My Drive. Every Google Doc you own inside them, including nested folders, gets indexed. Choose **My Drive (top level)** to also include Docs that aren't in any folder.
+- **Choose folders and Docs** in My Drive. Every Google Doc you own inside a chosen folder, including nested folders, gets indexed, plus any Doc you pick on its own. Choose **My Drive (top level)** to also include Docs that aren't in any folder.
 - **Or pick single Docs** in the picker's **Docs** tab: search your Docs by title or folder and tick just the ones you want.
 - **Sync.** The first sync reads everything. Later syncs only process what changed in Drive since the last one: edits, renames, moves and deletions.
 - **Ask.** Questions are answered only from your Docs, with citations. If your Docs don't contain the answer, it says so instead of guessing.
