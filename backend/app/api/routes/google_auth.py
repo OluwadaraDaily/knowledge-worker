@@ -26,7 +26,7 @@ from app.services.google_drive.google_connections import (
     disconnect_google_connection,
     verify_google_drive_connection,
 )
-from app.services.synchronization.full_sync import SyncAlreadyRunningError
+from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError
 
 
 class GoogleConnectionStatus(BaseModel):

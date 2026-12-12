@@ -13,7 +13,7 @@ from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.session import get_session
 from app.main import create_app
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.synchronization.full_sync import SyncAlreadyRunningError
+from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError
 
 
 class SyncSession:

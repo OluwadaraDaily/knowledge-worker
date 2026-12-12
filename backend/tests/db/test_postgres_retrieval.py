@@ -42,7 +42,7 @@ from app.services.evaluation.execution import execute_run
 from app.services.retrieval.hybrid_retrieval import search_hybrid
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.vector_retrieval import search_by_vector
-from app.services.synchronization.full_sync import _unchanged_indexed_document
+from app.services.synchronization.document_sync import unchanged_indexed_document
 
 CONTENT = "# Planets\nMars has red dust storms.\n\n# Oceans\nCoral reefs shelter fish."
 
@@ -180,7 +180,7 @@ def test_switching_plans_and_back_reuses_the_first_plans_chunks(session: Session
     plan_b = ensure_fixed_baseline_plan(session, "fixed-500-50", plan_a.embedding_method)
 
     # Plan B has no chunks for this Doc yet, so a sync under B must process it.
-    assert _unchanged_indexed_document(session, user.id, drive_file, plan_b) is None
+    assert unchanged_indexed_document(session, user.id, drive_file, plan_b) is None
     create_document_chunk_set(
         session,
         document,
@@ -192,7 +192,7 @@ def test_switching_plans_and_back_reuses_the_first_plans_chunks(session: Session
     )
 
     # Back on plan A with unchanged content: skipped, and nothing is embedded again.
-    assert _unchanged_indexed_document(session, user.id, drive_file, plan_a) is document
+    assert unchanged_indexed_document(session, user.id, drive_file, plan_a) is document
     provider = CountingProvider()
     create_document_chunk_set(
         session, document, CONTENT, "integration-hash", plan_a, HeadingAwareChunker(), provider
@@ -201,7 +201,7 @@ def test_switching_plans_and_back_reuses_the_first_plans_chunks(session: Session
 
     # An edit in Drive while plan B was active means plan A must process the Doc again.
     edited = replace(drive_file, modified_at=modified_at + timedelta(days=1))
-    assert _unchanged_indexed_document(session, user.id, edited, plan_a) is None
+    assert unchanged_indexed_document(session, user.id, edited, plan_a) is None
 
 
 def test_keyword_search_matches_natural_questions_not_every_word(session: Session) -> None:

@@ -36,11 +36,11 @@ from app.services.google_drive.folder_selection import (
     replace_selected_folders,
     validate_selected_folders,
 )
-from app.services.synchronization.full_sync import (
+from app.services.synchronization.incremental_sync import run_sync
+from app.services.synchronization.run_lifecycle import (
     SyncAlreadyRunningError,
     create_sync_run,
     find_live_sync_run,
-    run_sync,
 )
 
 logger = logging.getLogger(__name__)

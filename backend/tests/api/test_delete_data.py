@@ -9,7 +9,7 @@ from app.api.routes import google_auth as google_auth_module
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
 from app.main import create_app
-from app.services.synchronization.full_sync import SyncAlreadyRunningError
+from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError
 
 
 def _delete_data(monkeypatch: pytest.MonkeyPatch, outcome: Exception | None) -> Any:

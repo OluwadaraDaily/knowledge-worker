@@ -8,7 +8,7 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.user import User
 from app.services.auth.credentials import CredentialEncryptionError, decrypt_credential
 from app.services.auth.oauth import GoogleOAuthClient, OAuthExchangeError
-from app.services.synchronization.full_sync import SyncAlreadyRunningError, find_live_sync_run
+from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError, find_live_sync_run
 
 logger = logging.getLogger(__name__)
 

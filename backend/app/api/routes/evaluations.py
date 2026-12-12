@@ -56,7 +56,7 @@ from app.services.evaluation.run_store import (
     load_run,
     load_run_questions,
 )
-from app.services.synchronization.full_sync import find_live_sync_run
+from app.services.synchronization.run_lifecycle import find_live_sync_run
 
 logger = logging.getLogger(__name__)
 

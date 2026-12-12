@@ -16,7 +16,7 @@ from app.core.logging import configure_logging, request_id
 from app.db.session import get_engine
 from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import GoogleCredentialError
-from app.services.synchronization.full_sync import fail_interrupted_sync_runs
+from app.services.synchronization.run_lifecycle import fail_interrupted_sync_runs
 
 logger = logging.getLogger("app.http")
 

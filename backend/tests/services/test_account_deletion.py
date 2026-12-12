@@ -12,7 +12,7 @@ from app.db.models.sync_run import SyncRun
 from app.services.account_deletion import delete_all_user_data
 from app.services.auth.credentials import encrypt_credential
 from app.services.auth.oauth import GoogleOAuthClient, OAuthExchangeError
-from app.services.synchronization.full_sync import SyncAlreadyRunningError
+from app.services.synchronization.run_lifecycle import SyncAlreadyRunningError
 
 SETTINGS = Settings(token_encryption_key=Fernet.generate_key().decode())
 

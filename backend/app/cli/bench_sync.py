@@ -26,7 +26,10 @@ from app.services.google_drive.folder_hierarchy import (
     GoogleFolderNode,
     list_google_folder_hierarchy,
 )
-from app.services.synchronization import full_sync
+from app.services.synchronization import document_sync
+from app.services.synchronization.full_sync import run_initial_sync
+from app.services.synchronization.incremental_sync import run_sync
+from app.services.synchronization.run_lifecycle import create_sync_run, find_live_sync_run
 
 stats: dict[str, list[float]] = defaultdict(list)
 
@@ -62,8 +65,8 @@ def _install_timers() -> None:
         return timed(label, original_get_json)(self, access_token, url, **kwargs)
 
     GoogleApiClient.get_json = get_json  # type: ignore[method-assign]
-    # Replaced in full_sync's namespace, where the sync looks the name up.
-    full_sync.__dict__["create_document_chunk_set"] = timed(
+    # Replaced in document_sync's namespace, where the sync looks the name up.
+    document_sync.__dict__["create_document_chunk_set"] = timed(
         "chunk+embed+save per Doc", create_document_chunk_set
     )
 
@@ -113,15 +116,15 @@ def main(argv: list[str] | None = None) -> int:
         if provider is None:
             sys.stderr.write("OPENAI_API_KEY is not set: syncs need it.\n")
             return 1
-        if full_sync.find_live_sync_run(session, connection.user_id) is not None:
+        if find_live_sync_run(session, connection.user_id) is not None:
             sys.stderr.write("A sync is running: wait for it to finish.\n")
             return 1
-        run = full_sync.create_sync_run(session, connection.user_id)
+        run = create_sync_run(session, connection.user_id)
         start = time.perf_counter()
         if args.mode == "sync":
-            run = full_sync.run_sync(session, settings, connection, provider, run)
+            run = run_sync(session, settings, connection, provider, run)
         else:
-            run = full_sync.run_initial_sync(session, settings, connection, provider, run)
+            run = run_initial_sync(session, settings, connection, provider, run)
         _report(
             f"{run.sync_type} sync {run.status}: discovered={run.documents_discovered} "
             f"indexed={run.documents_indexed} skipped={run.documents_skipped} "
