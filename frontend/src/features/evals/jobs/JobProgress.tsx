@@ -1,4 +1,4 @@
-import type { Job } from './types'
+import type { Job } from '../types'
 
 /** A status line and a bar for a running job. */
 export function JobProgress({ job, message }: { job: Job; message: string }) {

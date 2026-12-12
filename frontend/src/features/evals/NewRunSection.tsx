@@ -1,5 +1,5 @@
-import { NewPlanForm } from './NewPlanForm'
-import { NewRunForm } from './NewRunForm'
+import { NewPlanForm } from './plan-form/NewPlanForm'
+import { NewRunForm } from './run-form/NewRunForm'
 import type { Job } from './types'
 
 export function NewRunSection({
