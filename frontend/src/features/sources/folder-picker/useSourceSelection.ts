@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 
 import { fetchPickedDocuments, fetchSelectedFolders } from '../api'
-import type { OwnedDocument } from '../api'
+import type { OwnedDocument } from '../types'
 import { saveSources } from './api'
 import { ancestorIds, folderMetaById, selectionKey } from './folderMeta'
 import type { FolderMeta, FolderNode, SavedSources } from './types'

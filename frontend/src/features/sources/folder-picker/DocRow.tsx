@@ -1,6 +1,6 @@
 import { FileText } from 'lucide-react'
 
-import type { OwnedDocument } from '../api'
+import type { OwnedDocument } from '../types'
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',

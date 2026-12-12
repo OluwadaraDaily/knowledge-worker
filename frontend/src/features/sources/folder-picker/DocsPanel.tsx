@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react'
 
 import { linkButton } from '../../../shared/ui/styles'
-import type { OwnedDocument } from '../api'
+import type { OwnedDocument } from '../types'
 import { RECONNECT_ERROR } from './api'
 import { DocList } from './DocList'
 

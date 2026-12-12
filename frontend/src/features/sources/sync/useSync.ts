@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { ApiError } from '../../shared/lib/api'
-import { fetchLatestRun, isActive, startSync } from './api'
+import { ApiError } from '../../../shared/lib/api'
+import { fetchLatestRun, isActive, startSync } from '../api'
 
 const SYNC_POLL_MS = 1500
 const LATEST_RUN_KEY = ['latest-sync-run']

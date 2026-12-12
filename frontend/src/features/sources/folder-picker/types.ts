@@ -1,4 +1,4 @@
-import type { PickedDocument, SelectedFolder } from '../api'
+import type { PickedDocument, SelectedFolder } from '../types'
 
 export type FolderNode = { id: string; name: string; children: FolderNode[] }
 export type FolderMeta = {

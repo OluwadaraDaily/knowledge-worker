@@ -1,4 +1,4 @@
-import type { OwnedDocument } from '../api'
+import type { OwnedDocument } from '../types'
 import { DocRow } from './DocRow'
 
 // shortcut: rows are rendered without virtualization; past this, ask to search instead.

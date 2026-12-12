@@ -1,5 +1,5 @@
 import { API_BASE, ApiError } from '../../../shared/lib/api'
-import type { PickedDocument, SelectedFolder } from '../api'
+import type { PickedDocument, SelectedFolder } from '../types'
 import type { FolderNode } from './types'
 
 export const RECONNECT_ERROR = 'Reconnect Google to see your folders.'
