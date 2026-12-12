@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies.embeddings import get_embedding_provider
-from app.api.routes import google_drive as google_drive_module
+from app.api.routes import drive_sync as drive_sync_module
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.sync_run import SyncRun
 from app.db.models.sync_run_failure import SyncRunFailure
@@ -80,9 +80,9 @@ def test_start_sync_returns_the_pending_run_and_processes_it_in_the_background(
     run = _run(connection.user_id)
     run.status = "pending"
     scheduled: list[tuple[object, ...]] = []
-    monkeypatch.setattr(google_drive_module, "create_sync_run", lambda _session, _user: run)
+    monkeypatch.setattr(drive_sync_module, "create_sync_run", lambda _session, _user: run)
     monkeypatch.setattr(
-        google_drive_module, "run_sync_in_background", lambda *args: scheduled.append(args)
+        drive_sync_module, "run_sync_in_background", lambda *args: scheduled.append(args)
     )
 
     response = _client_call(SyncSession(connection), "POST", "/api/v1/drive/sync", connection)
@@ -99,7 +99,7 @@ def test_start_sync_rejects_a_second_concurrent_run(monkeypatch: pytest.MonkeyPa
     def already_running(_session: object, _user: object) -> SyncRun:
         raise SyncAlreadyRunningError("A synchronization run is already in progress")
 
-    monkeypatch.setattr(google_drive_module, "create_sync_run", already_running)
+    monkeypatch.setattr(drive_sync_module, "create_sync_run", already_running)
 
     response = _client_call(SyncSession(connection), "POST", "/api/v1/drive/sync", connection)
 
