@@ -76,3 +76,9 @@
 
 - Run backend tools from `backend/` (as `make typecheck` and CI do) so they read `backend/pyproject.toml`; running `mypy` from the repo root skips its strict settings and misses errors CI catches.
 - Before calling checks green, use the `make` targets the pre-push hook runs, not ad-hoc commands.
+
+## 15. Organize the frontend by feature
+
+- Put everything a feature needs (page, components, hooks, API calls, types, tests) in `frontend/src/features/<feature>/`; group a large part in a subfolder, e.g. `sources/folder-picker/`.
+- Other features import only from a feature's `index.ts`; put code used by several features in `frontend/src/shared/`.
+- One component per file, about 50–80 lines; keep types in a `types.ts` and colocate tests with the code they cover.
