@@ -7,7 +7,7 @@ import { Stepper } from './Stepper'
 import { useSetupState } from './useSetupState'
 
 export function SetupPage() {
-  const googleDenied = useSearch({ from: '/setup' }).google === 'denied'
+  const google = useSearch({ from: '/setup' }).google
   const state = useSetupState()
   const ready = !state.loading && !state.connectionFailed
 
@@ -27,7 +27,16 @@ export function SetupPage() {
             />
           </nav>
         )}
-        {googleDenied && ready && (
+        {google === 'not_allowed' && ready && (
+          <p
+            role="alert"
+            className="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
+          >
+            That Google account doesn’t have access to this workspace. Sign in
+            with an allowed account.
+          </p>
+        )}
+        {google === 'denied' && ready && (
           <p
             role="alert"
             className="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"

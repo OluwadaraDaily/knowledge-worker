@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 os.environ["LOG_FILE"] = ""
 # Tests must never reach the developer's database (startup recovery writes to it).
 os.environ["DATABASE_URL"] = ""
+# The developer's sign-in allowlist must not decide which test accounts may sign in.
+os.environ["ALLOWED_EMAILS"] = "[]"
 
 from app.core.config import get_settings
 from app.main import create_app

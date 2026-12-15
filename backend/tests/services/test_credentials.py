@@ -14,6 +14,7 @@ from app.db.models.user import User
 from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import (
     CredentialEncryptionError,
+    GoogleAccountNotAllowedError,
     GoogleCredentialError,
     decrypt_credential,
     encrypt_credential,
@@ -102,6 +103,48 @@ def test_persist_google_credentials_encrypts_tokens(monkeypatch: pytest.MonkeyPa
     assert decrypt_credential(connection.refresh_token_encrypted, settings) == "refresh-token"
     assert connection.scopes == ["openid", "email"]
     assert session.commits == 1
+
+
+@pytest.mark.parametrize(
+    ("allowed", "environment", "email", "expected"),
+    [
+        (["owner@example.com"], "production", "owner@example.com", True),
+        ([" Owner@Example.com "], "production", "OWNER@example.com", True),
+        (["owner@example.com"], "production", "stranger@example.com", False),
+        ([], "development", "anyone@example.com", True),
+        ([], "production", "anyone@example.com", False),
+    ],
+)
+def test_email_allowlist(allowed: list[str], environment: str, email: str, expected: bool) -> None:
+    settings = Settings.model_validate({"allowed_emails": allowed, "environment": environment})
+
+    assert settings.email_allowed(email) is expected
+
+
+@pytest.mark.parametrize(
+    "user_info",
+    [
+        {"sub": "google-id", "email": "stranger@example.com"},
+        {"sub": "google-id", "email": "owner@example.com", "email_verified": False},
+    ],
+)
+def test_refused_google_account_stores_nothing(
+    monkeypatch: pytest.MonkeyPatch, user_info: dict[str, object]
+) -> None:
+    settings = Settings(
+        token_encryption_key=Fernet.generate_key().decode(),
+        allowed_emails=["owner@example.com"],
+    )
+    session = FakeSession([None, None])
+    monkeypatch.setattr("app.services.auth.credentials._google_user_info", lambda *_args: user_info)
+
+    with pytest.raises(GoogleAccountNotAllowedError):
+        persist_google_credentials(
+            cast(Session, session), settings, {"access_token": "access-token"}
+        )
+
+    assert session.added == []
+    assert session.commits == 0
 
 
 def test_refresh_requires_a_refresh_token() -> None:

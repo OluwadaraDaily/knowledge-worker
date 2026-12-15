@@ -44,6 +44,8 @@ class Settings(BaseSettings):
         "https://www.googleapis.com/auth/drive.readonly",
         "https://www.googleapis.com/auth/documents.readonly",
     ]
+    # Google accounts that may sign in. Empty allows any account, except in production.
+    allowed_emails: list[str] = []
     cors_origins: list[AnyHttpUrl] = [
         AnyHttpUrl("http://localhost:5173"),
         AnyHttpUrl("http://127.0.0.1:5173"),
@@ -56,6 +58,17 @@ class Settings(BaseSettings):
         if not value:  # empty turns file logging off
             return value
         return str(REPO_ROOT / value)  # an absolute value is kept as it is
+
+    @field_validator("allowed_emails")
+    @classmethod
+    def _normalize_allowed_emails(cls, value: list[str]) -> list[str]:
+        return [email.strip().lower() for email in value if email.strip()]
+
+    def email_allowed(self, email: str) -> bool:
+        """Whether a Google account may sign in; an empty list fails closed in production."""
+        if not self.allowed_emails:
+            return self.environment != "production"
+        return email.strip().lower() in self.allowed_emails
 
     @field_validator("evals_dir")
     @classmethod

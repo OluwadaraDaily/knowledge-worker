@@ -26,9 +26,14 @@ const homeRoute = createRoute({
 const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/setup',
-  // The OAuth callback returns here with ?google=denied when the user cancels.
-  validateSearch: (search: Record<string, unknown>): { google?: 'denied' } =>
-    search.google === 'denied' ? { google: 'denied' } : {},
+  // The OAuth callback returns here with ?google=denied when the user cancels,
+  // or ?google=not_allowed when the account is not on the allowlist.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { google?: 'denied' | 'not_allowed' } =>
+    search.google === 'denied' || search.google === 'not_allowed'
+      ? { google: search.google }
+      : {},
   component: SetupPage,
 })
 
