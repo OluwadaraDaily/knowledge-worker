@@ -12,6 +12,8 @@ export function EvalsPage() {
   const { runs, dataset } = comparison
   const disconnected =
     runs.error instanceof ApiError && runs.error.status === 401
+  // Eval datasets and runs are shared files, so the backend allows only the owner.
+  const forbidden = runs.error instanceof ApiError && runs.error.status === 403
 
   return (
     <div className="flex flex-col gap-8 pt-6 md:pt-10">
@@ -24,7 +26,14 @@ export function EvalsPage() {
         </p>
       </header>
 
-      {disconnected ? (
+      {forbidden ? (
+        <p
+          role="alert"
+          className="m-0 rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-muted"
+        >
+          Evaluations are only available to the workspace owner.
+        </p>
+      ) : disconnected ? (
         <ReconnectNotice message={RECONNECT_MESSAGE} />
       ) : (
         <NewRunSection
@@ -32,7 +41,7 @@ export function EvalsPage() {
           onFinished={comparison.showFinishedRun}
         />
       )}
-      {disconnected ? null : runs.isPending ? (
+      {disconnected || forbidden ? null : runs.isPending ? (
         <div
           className="h-48 animate-pulse rounded-xl bg-hover motion-reduce:animate-none"
           aria-hidden="true"

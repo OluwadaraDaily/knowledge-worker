@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     ]
     # Google accounts that may sign in. Empty allows any account, except in production.
     allowed_emails: list[str] = []
+    # The account that may use evaluations, whose datasets and runs are shared files.
+    # Unset allows any signed-in account, except in production.
+    owner_email: str | None = None
     cors_origins: list[AnyHttpUrl] = [
         AnyHttpUrl("http://localhost:5173"),
         AnyHttpUrl("http://127.0.0.1:5173"),
@@ -69,6 +72,12 @@ class Settings(BaseSettings):
         if not self.allowed_emails:
             return self.environment != "production"
         return email.strip().lower() in self.allowed_emails
+
+    def is_owner(self, email: str) -> bool:
+        """Whether an account may use owner-only features; unset fails closed in production."""
+        if not self.owner_email:
+            return self.environment != "production"
+        return email.strip().lower() == self.owner_email.strip().lower()
 
     @field_validator("evals_dir")
     @classmethod

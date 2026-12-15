@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import embeddings as embedding_dependencies
@@ -81,7 +82,9 @@ def evals_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     app = create_app()
-    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
+    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(
+        user_id=uuid4(), email="owner@example.com"
+    )
     app.dependency_overrides[get_session] = TitleSession
     with TestClient(app) as test_client:
         yield test_client
@@ -246,7 +249,9 @@ def start_client(
     monkeypatch.setattr(background_jobs_module, "get_engine", lambda: None)
     monkeypatch.setattr(embedding_dependencies, "configured_openai_api_key", lambda: "sk-test")
     app = create_app()
-    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
+    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(
+        user_id=uuid4(), email="owner@example.com"
+    )
     app.dependency_overrides[get_session] = lambda: StartSession()
     with TestClient(app) as test_client:
         yield test_client
@@ -408,7 +413,9 @@ def plan_client(no_jobs: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[Test
     monkeypatch.setattr(background_jobs_module, "Session", StartSession)
     monkeypatch.setattr(background_jobs_module, "get_engine", lambda: None)
     app = create_app()
-    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(user_id=uuid4())
+    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(
+        user_id=uuid4(), email="owner@example.com"
+    )
     app.dependency_overrides[get_session] = lambda: StartSession()
     with TestClient(app) as test_client:
         yield test_client
@@ -504,3 +511,57 @@ def test_a_name_clash_with_different_settings_is_refused_and_frees_the_job_slot(
     assert response.status_code == 409
     assert response.json()["detail"] == "Chunking method 'fixed-750-75' has different settings"
     assert jobs_module.active_job() is None
+
+
+def _eval_routes() -> list[tuple[str, str]]:
+    return [
+        (method, "/api/v1" + route.path.replace("{", "").replace("}", ""))
+        for route in evaluations_module.evaluations_router.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods or ()
+    ]
+
+
+def test_every_eval_route_is_owner_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Datasets and runs are shared files, so any route that forgets the check leaks them.
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.com")
+    get_settings.cache_clear()
+    app = create_app()
+    app.dependency_overrides[require_google_connection] = lambda: SimpleNamespace(
+        user_id=uuid4(), email="someone-else@example.com"
+    )
+    routes = _eval_routes()
+    try:
+        with TestClient(app) as test_client:
+            statuses = {
+                (method, path): test_client.request(method, path).status_code
+                for method, path in routes
+            }
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()
+
+    assert routes
+    assert set(statuses.values()) == {403}, statuses
+
+
+def test_eval_routes_require_sign_in() -> None:
+    app = create_app()
+    app.dependency_overrides[get_session] = TitleSession
+    try:
+        with TestClient(app) as test_client:
+            response = test_client.get("/api/v1/evals/runs")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+
+
+def test_the_owner_can_use_evals_in_production(
+    monkeypatch: pytest.MonkeyPatch, evals_dir: Path, client: TestClient
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("OWNER_EMAIL", " Owner@Example.com ")
+    get_settings.cache_clear()
+
+    assert client.get("/api/v1/evals/runs").status_code == 200

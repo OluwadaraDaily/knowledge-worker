@@ -122,6 +122,21 @@ def test_email_allowlist(allowed: list[str], environment: str, email: str, expec
 
 
 @pytest.mark.parametrize(
+    ("owner", "environment", "email", "expected"),
+    [
+        ("owner@example.com", "production", "OWNER@example.com", True),
+        ("owner@example.com", "production", "other@example.com", False),
+        (None, "development", "anyone@example.com", True),
+        (None, "production", "anyone@example.com", False),
+    ],
+)
+def test_owner_check(owner: str | None, environment: str, email: str, expected: bool) -> None:
+    settings = Settings.model_validate({"owner_email": owner, "environment": environment})
+
+    assert settings.is_owner(email) is expected
+
+
+@pytest.mark.parametrize(
     "user_info",
     [
         {"sub": "google-id", "email": "stranger@example.com"},

@@ -247,6 +247,18 @@ describe('EvalsPage', () => {
     )
   })
 
+  it('explains that evaluations are owner-only', async () => {
+    stubApi({ 'GET /evals/runs': [{ status: 403 }] })
+    renderEvals()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'only available to the workspace owner',
+    )
+    expect(
+      screen.queryByRole('button', { name: /start/i }),
+    ).not.toBeInTheDocument()
+  })
+
   it('asks to reconnect when Google is disconnected', async () => {
     stubApi({ 'GET /evals/runs': [{ status: 401 }] })
     renderEvals()

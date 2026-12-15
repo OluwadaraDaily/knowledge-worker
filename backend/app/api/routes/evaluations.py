@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import embedding_provider_for
-from app.api.dependencies.google import require_google_connection
+from app.api.dependencies.google import require_google_connection, require_owner
 from app.api.schemas.evaluations import (
     DatasetResponse,
     IndexingEstimateResponse,
@@ -54,7 +54,8 @@ from app.services.evaluation.run_store import (
 )
 from app.services.synchronization.run_lifecycle import find_live_sync_run
 
-evaluations_router = APIRouter(prefix="/evals")
+# Datasets and runs are shared files in evals_dir, so every route is owner-only.
+evaluations_router = APIRouter(prefix="/evals", dependencies=[Depends(require_owner)])
 
 
 def _summary(run_id: str, record: RunRecord) -> RunSummaryResponse:
