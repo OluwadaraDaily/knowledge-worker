@@ -10,6 +10,8 @@ Made-up content for trying the app and the evaluations without using real docume
 
 ## Try the app with the sample Docs
 
+`make seed-demo` stores and indexes these files for a separate demo user, with no Google account needed. It needs `OPENAI_API_KEY`, and re-running it embeds only files whose text changed. To see them as your own Drive Docs instead:
+
 1. In Google Drive, create a folder, for example "Larkspur sample".
 2. For each file in `sample-docs/`, create a Google Doc in that folder and paste the text in. Lines starting with `#` and `##` are headings. Apply **Heading 1** and **Heading 2** in Docs, so heading-aware chunking sees the structure.
 3. In the app, select the folder and sync.

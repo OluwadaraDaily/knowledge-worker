@@ -5,7 +5,7 @@ PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 .PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend test-frontend build db-up migrate migrate-test \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
-	run-evaluation index-baseline-plans eval-report rotate-token-key bench-sync
+	run-evaluation index-baseline-plans eval-report rotate-token-key bench-sync seed-demo
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans' \
 		'eval-report           Save run scores as CSV and Markdown in backend/evals/reports (DATASET=my-docs [OUTPUT=<file>.csv|.md])' \
 		'rotate-token-key      Re-encrypt stored Google tokens with the first TOKEN_ENCRYPTION_KEY' \
+		'seed-demo             Store and index the fictional sample docs for the demo user' \
 		'bench-sync            Time Drive and sync stages (MODE=folders|sync|full|first; first indexes a copy, pkw_bench)'
 
 install:
@@ -91,6 +92,10 @@ migrate-test:
 
 seed-processing-plan:
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.seed_processing_plan
+
+# Fictional Larkspur sample docs for the demo user; re-running embeds only changed docs.
+seed-demo:
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.seed_demo
 
 rotate-token-key:
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.rotate_token_key
