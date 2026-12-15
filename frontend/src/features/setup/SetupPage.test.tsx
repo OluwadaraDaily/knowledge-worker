@@ -82,6 +82,18 @@ describe('SetupPage', () => {
     )
   })
 
+  it('explains that the Google account is not allowed', async () => {
+    stubApi({
+      'GET /auth/google/status': { status: 200, body: { connected: false } },
+    })
+    await renderAt('/setup?google=not_allowed')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'doesn’t have access to this workspace',
+    )
+    expect(screen.getByRole('link', { name: 'Connect Google' })).toBeVisible()
+  })
+
   it('explains a cancelled reconnect and keeps the existing connection', async () => {
     stubApi({
       ...connected,

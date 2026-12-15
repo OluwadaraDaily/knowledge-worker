@@ -17,7 +17,11 @@ from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
 from app.services.account_deletion import delete_all_user_data
-from app.services.auth.credentials import GoogleCredentialError, persist_google_credentials
+from app.services.auth.credentials import (
+    GoogleAccountNotAllowedError,
+    GoogleCredentialError,
+    persist_google_credentials,
+)
 from app.services.auth.oauth import (
     OAuthExchangeError,
     consume_oauth_state,
@@ -79,6 +83,8 @@ def complete_google_oauth(
             raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
         token_data = exchange_authorization_code(settings, code)
         persisted_connection = persist_google_credentials(session, settings, token_data)
+    except GoogleAccountNotAllowedError:
+        return RedirectResponse(url=f"{setup_url}?google=not_allowed", status_code=303)
     except (GoogleCredentialError, OAuthExchangeError) as exchange_error:
         raise HTTPException(
             status_code=502, detail="Google authorization failed"

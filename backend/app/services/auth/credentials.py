@@ -20,6 +20,10 @@ class GoogleCredentialError(ValueError):
     """Raised when Google credentials cannot be stored or refreshed."""
 
 
+class GoogleAccountNotAllowedError(Exception):
+    """Raised when a Google account is not on the sign-in allowlist."""
+
+
 TOKEN_REFRESH_LEEWAY = timedelta(minutes=1)
 
 
@@ -143,6 +147,9 @@ def persist_google_credentials(
     if not isinstance(access_token, str):
         raise GoogleCredentialError("Google returned no access token")
     user_info = _google_user_info(access_token, settings)
+    # Checked before anything is stored, so a refused account leaves no user or tokens.
+    if user_info.get("email_verified") is False or not settings.email_allowed(user_info["email"]):
+        raise GoogleAccountNotAllowedError("Google account is not allowed to sign in")
     user = _get_or_create_user(session, user_info)
     connection = _get_or_create_connection(session, user, user_info)
     connection.email = user_info["email"]

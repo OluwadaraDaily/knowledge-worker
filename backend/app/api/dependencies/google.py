@@ -5,6 +5,7 @@ from fastapi import Cookie, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
 
@@ -20,7 +21,13 @@ def get_optional_google_connection(
         connection_id = UUID(google_connection_id)
     except ValueError:
         return None
-    return session.scalar(select(GoogleConnection).where(GoogleConnection.id == connection_id))
+    connection = session.scalar(
+        select(GoogleConnection).where(GoogleConnection.id == connection_id)
+    )
+    # Removing an email from the allowlist signs that account out on its next request.
+    if connection is None or not get_settings().email_allowed(connection.email):
+        return None
+    return connection
 
 
 def require_google_connection(

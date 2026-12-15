@@ -14,6 +14,7 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
 from app.integrations.google.client import GoogleApiError
 from app.main import create_app
+from app.services.auth.credentials import GoogleAccountNotAllowedError
 
 
 class ConnectionSession:
@@ -91,6 +92,25 @@ def test_google_connection_dependency_ignores_invalid_cookie() -> None:
     session = ConnectionSession(None)
 
     assert get_optional_google_connection(cast(Session, session), "not-a-uuid") is None
+
+
+def test_google_connection_dependency_signs_out_an_account_removed_from_the_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = GoogleConnection(
+        id=uuid4(), user_id=uuid4(), google_account_id="g", email="former@example.com", scopes=[]
+    )
+    monkeypatch.setattr(
+        "app.api.dependencies.google.get_settings",
+        lambda: Settings(allowed_emails=["owner@example.com"]),
+    )
+
+    assert (
+        get_optional_google_connection(
+            cast(Session, ConnectionSession(connection)), str(connection.id)
+        )
+        is None
+    )
 
 
 def test_google_connection_dependency_requires_connection() -> None:
@@ -325,4 +345,35 @@ def test_google_callback_returns_to_setup_when_the_user_cancels(
 
     assert response.status_code == 303
     assert response.headers["location"] == "http://localhost:5173/setup?google=denied"
+    assert "google_connection_id" not in response.headers.get("set-cookie", "")
+
+
+def test_google_callback_returns_to_setup_when_the_account_is_not_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_args: object) -> GoogleConnection:
+        raise GoogleAccountNotAllowedError("not allowed")
+
+    monkeypatch.setattr(google_auth_module, "consume_oauth_state", lambda *_args: True)
+    monkeypatch.setattr(
+        google_auth_module,
+        "get_settings",
+        lambda: Settings(frontend_url=AnyHttpUrl("http://localhost:5173")),
+    )
+    monkeypatch.setattr(google_auth_module, "exchange_authorization_code", lambda *_args: {})
+    monkeypatch.setattr(google_auth_module, "persist_google_credentials", refuse)
+
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: ConnectionSession(None)
+    try:
+        with TestClient(app, follow_redirects=False) as test_client:
+            test_client.cookies.set("oauth_state", "valid-state")
+            response = test_client.get(
+                "/api/v1/auth/google/callback?code=auth-code&state=valid-state"
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "http://localhost:5173/setup?google=not_allowed"
     assert "google_connection_id" not in response.headers.get("set-cookie", "")
