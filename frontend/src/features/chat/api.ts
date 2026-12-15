@@ -3,6 +3,7 @@ import type { ActiveProcessingPlan, ChatResponse } from './types'
 
 export const DEFAULT_ERROR = 'Something went wrong while answering.'
 export const RECONNECT_ERROR = 'Reconnect Google to ask questions.'
+export const LIMIT_ERROR = 'Too many questions for now. Try again later.'
 export const NOT_INDEXED_ERROR = "Your documents haven't been indexed yet."
 
 function errorFor(status: number, fallback: string) {
@@ -42,6 +43,16 @@ export async function requestAnswer(
       top_k: 8,
     }),
   })
+  if (response.status === 429) {
+    // The demo's caps: the backend says which one was hit and when to try again.
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: unknown
+    }
+    throw new ApiError(
+      429,
+      typeof body.detail === 'string' ? body.detail : LIMIT_ERROR,
+    )
+  }
   if (!response.ok) {
     throw errorFor(response.status, DEFAULT_ERROR)
   }

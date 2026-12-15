@@ -1,14 +1,16 @@
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Cookie, Depends, HTTPException
+from fastapi import Cookie, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.google import get_optional_google_connection
 from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
+from app.services.demo.limits import DemoChatLimiter
 from app.services.demo.sessions import DEMO_COOKIE, demo_session_valid, demo_user_id
 
 
@@ -33,3 +35,29 @@ def require_viewer(
         if user_id is not None:
             return Viewer(user_id=user_id, demo=True)
     raise HTTPException(status_code=401, detail="Google account is not connected")
+
+
+LIMIT_MESSAGES = {
+    "address": "You've asked a lot of demo questions this hour. Try again later.",
+    "day": "The demo has answered all the questions it can for today. Try again tomorrow.",
+}
+
+
+@lru_cache(maxsize=1)
+def get_demo_chat_limiter() -> DemoChatLimiter:
+    settings = get_settings()
+    return DemoChatLimiter(settings.demo_chats_per_address_per_hour, settings.demo_chats_per_day)
+
+
+def require_chat_viewer(
+    request: Request,
+    viewer: Annotated[Viewer, Depends(require_viewer)],
+    limiter: Annotated[DemoChatLimiter, Depends(get_demo_chat_limiter)],
+) -> Viewer:
+    """require_viewer plus the demo caps; signed-in accounts are not capped."""
+    if viewer.demo:
+        # Behind a proxy this is the proxy's address unless uvicorn runs with --proxy-headers.
+        hit = limiter.take(request.client.host if request.client else "unknown")
+        if hit is not None:
+            raise HTTPException(status_code=429, detail=LIMIT_MESSAGES[hit])
+    return viewer

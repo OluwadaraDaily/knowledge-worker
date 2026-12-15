@@ -10,6 +10,12 @@ from fastapi.testclient import TestClient
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
 from app.api.dependencies.google import get_optional_google_connection
+from app.api.dependencies.viewer import (
+    LIMIT_MESSAGES,
+    Viewer,
+    get_demo_chat_limiter,
+    require_viewer,
+)
 from app.api.routes import chat as chat_module
 from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
@@ -18,6 +24,7 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
 from app.main import create_app
+from app.services.demo.limits import DemoChatLimiter
 from app.services.retrieval import question_retrieval
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
 
@@ -311,3 +318,28 @@ def test_chat_says_when_text_questions_need_an_embedding_provider() -> None:
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Embedding provider is not configured"}
+
+
+@pytest.mark.parametrize(("demo", "second_status"), [(True, 429), (False, 404)])
+def test_only_demo_chats_are_capped(demo: bool, second_status: int) -> None:
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: type(
+        "MissingConfigSession", (), {"scalar": lambda _self, _statement: None}
+    )()
+    app.dependency_overrides[require_viewer] = lambda: Viewer(user_id=uuid4(), demo=demo)
+    limiter = DemoChatLimiter(per_address_per_hour=1, per_day=100)
+    app.dependency_overrides[get_demo_chat_limiter] = lambda: limiter
+    app.dependency_overrides[get_optional_embedding_provider] = lambda: None
+    app.dependency_overrides[get_llm_provider] = lambda: LLMProvider("{}")
+    request = {"question": "Who founded Larkspur?", "processing_plan_id": str(uuid4())}
+    try:
+        with TestClient(app) as client:
+            first = client.post("/api/v1/chat", json=request)
+            second = client.post("/api/v1/chat", json=request)
+    finally:
+        app.dependency_overrides.clear()
+
+    assert first.status_code == 404
+    assert second.status_code == second_status
+    if demo:
+        assert second.json()["detail"] == LIMIT_MESSAGES["address"]

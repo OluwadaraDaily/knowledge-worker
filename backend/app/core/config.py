@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # The account that may use evaluations, whose datasets and runs are shared files.
     # Unset allows any signed-in account, except in production.
     owner_email: str | None = None
+    # Demo chats run on the owner's OpenAI key: caps per visitor address per hour and per UTC day.
+    demo_chats_per_address_per_hour: int = Field(default=20, ge=1)
+    demo_chats_per_day: int = Field(default=200, ge=1)
     cors_origins: list[AnyHttpUrl] = [
         AnyHttpUrl("http://localhost:5173"),
         AnyHttpUrl("http://127.0.0.1:5173"),
