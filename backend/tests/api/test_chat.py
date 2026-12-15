@@ -1,5 +1,6 @@
 import json
 import logging
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -237,7 +238,8 @@ def test_chat_says_when_the_openai_account_is_out_of_credit(
 def test_chat_validates_question_and_top_k(payload: dict[str, object]) -> None:
     app = create_app()
     app.dependency_overrides[get_session] = lambda: object()
-    app.dependency_overrides[get_optional_google_connection] = lambda: object()
+    signed_in = SimpleNamespace(user_id=uuid4())
+    app.dependency_overrides[get_optional_google_connection] = lambda: signed_in
     app.dependency_overrides[get_optional_embedding_provider] = lambda: None
     app.dependency_overrides[get_llm_provider] = lambda: LLMProvider("{}")
     try:
