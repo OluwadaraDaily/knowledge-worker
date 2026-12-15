@@ -10,6 +10,7 @@ os.environ["LOG_FILE"] = ""
 os.environ["DATABASE_URL"] = ""
 # The developer's sign-in allowlist must not decide which test accounts may sign in.
 os.environ["ALLOWED_EMAILS"] = "[]"
+os.environ["OWNER_EMAIL"] = ""
 
 from app.core.config import get_settings
 from app.main import create_app

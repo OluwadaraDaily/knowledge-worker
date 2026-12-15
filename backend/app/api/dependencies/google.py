@@ -40,3 +40,12 @@ def require_google_connection(
     if connection is None:
         raise HTTPException(status_code=401, detail="Google account is not connected")
     return connection
+
+
+def require_owner(
+    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+) -> GoogleConnection:
+    """Require the workspace owner, for features whose data is not scoped per user."""
+    if not get_settings().is_owner(connection.email):
+        raise HTTPException(status_code=403, detail="Only the workspace owner can use this")
+    return connection
