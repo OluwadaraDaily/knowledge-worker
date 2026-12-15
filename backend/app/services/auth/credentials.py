@@ -42,9 +42,10 @@ def encrypt_credential(value: str, settings: Settings) -> str:
     return _fernet(settings).encrypt(value.encode()).decode()
 
 
-def decrypt_credential(value: str, settings: Settings) -> str:
+def decrypt_credential(value: str, settings: Settings, *, ttl: int | None = None) -> str:
+    """Decrypt a value; with ttl, refuse one encrypted more than ttl seconds ago."""
     try:
-        return _fernet(settings).decrypt(value.encode()).decode()
+        return _fernet(settings).decrypt(value.encode(), ttl=ttl).decode()
     except InvalidToken as error:
         raise CredentialEncryptionError("Encrypted credential cannot be decrypted") from error
 

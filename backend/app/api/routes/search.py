@@ -11,15 +11,19 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_embedding_provider
 from app.api.dependencies.google import require_google_connection
+from app.api.dependencies.viewer import Viewer, require_viewer
 from app.api.schemas.search import (
     ActiveProcessingPlanResponse,
     SearchResponse,
     search_response,
 )
+from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
+from app.services.demo.seeding import demo_plan_spec
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.document_processing.plan_specs import find_plan
 from app.services.document_processing.processing_plans import (
     ProcessingPlanError,
     get_active_processing_plan,
@@ -62,8 +66,14 @@ def _search_errors(name: str, *, unavailable: type[Exception] = Exception) -> It
 )
 def active_processing_plan(
     session: Annotated[Session, Depends(get_session)],
-    _connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+    viewer: Annotated[Viewer, Depends(require_viewer)],
 ) -> ActiveProcessingPlanResponse:
+    if viewer.demo:
+        # The demo docs are indexed only under the plan `make seed-demo` uses.
+        processing_plan = find_plan(session, demo_plan_spec(get_settings()))
+        if processing_plan is None:
+            raise HTTPException(status_code=404, detail="The demo documents are not indexed")
+        return ActiveProcessingPlanResponse(id=processing_plan.id, name=processing_plan.name)
     try:
         processing_plan = get_active_processing_plan(session)
     except ProcessingPlanError as error:

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
-from app.api.dependencies.google import require_google_connection
+from app.api.dependencies.viewer import Viewer, require_viewer
 from app.api.schemas.chat import (
     ChatCitation,
     ChatRequest,
@@ -17,7 +17,6 @@ from app.api.schemas.chat import (
     ChatSource,
 )
 from app.api.schemas.search import search_response
-from app.db.models.google_connection import GoogleConnection
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
@@ -50,7 +49,7 @@ def _chat_source(source: AnswerSource) -> ChatSource:
 def chat(
     request: ChatRequest,
     session: Annotated[Session, Depends(get_session)],
-    connection: Annotated[GoogleConnection, Depends(require_google_connection)],
+    viewer: Annotated[Viewer, Depends(require_viewer)],
     llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
     embedding_provider: Annotated[
         EmbeddingProvider | None, Depends(get_optional_embedding_provider)
@@ -65,7 +64,7 @@ def chat(
         started = time.perf_counter()
         strategy, retrieval = retrieve_for_question(
             session,
-            connection.user_id,
+            viewer.user_id,
             request.question,
             processing_plan,
             embedding_provider,
