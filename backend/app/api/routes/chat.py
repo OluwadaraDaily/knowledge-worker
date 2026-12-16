@@ -15,11 +15,17 @@ from app.api.schemas.chat import (
     ChatRequest,
     ChatResponse,
     ChatSource,
+    SavedAnswer,
 )
 from app.api.schemas.search import search_response
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
+from app.services.conversations.store import (
+    add_turn,
+    find_conversation,
+    start_conversation,
+)
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.generation import AnswerSource, GroundedAnswerService, LLMProvider
 from app.services.retrieval.question_retrieval import (
@@ -61,6 +67,12 @@ def chat(
         )
         if processing_plan is None:
             raise HTTPException(status_code=404, detail="Processing plan was not found")
+        # Checked before retrieval, so a wrong chat id costs no search or answer.
+        conversation = None
+        if request.conversation_id is not None:
+            conversation = find_conversation(session, viewer.owner, request.conversation_id)
+            if conversation is None:
+                raise HTTPException(status_code=404, detail="That chat was not found")
         started = time.perf_counter()
         strategy, retrieval = retrieve_for_question(
             session,
@@ -113,7 +125,7 @@ def chat(
             status_code=503, detail="Chat service is temporarily unavailable"
         ) from error
 
-    return ChatResponse(
+    saved = SavedAnswer(
         status=answer.status,
         answer=answer.answer,
         strategy=strategy,
@@ -126,5 +138,19 @@ def chat(
             for citation in answer.citations
         ],
         sources=[_chat_source(source) for source in answer.sources],
+    )
+    try:
+        if conversation is None:
+            conversation = start_conversation(session, viewer.owner, request.question)
+        add_turn(session, conversation, request.question, saved.model_dump(mode="json"))
+    except SQLAlchemyError as error:
+        session.rollback()
+        logger.exception("Saving the chat failed")
+        raise HTTPException(
+            status_code=503, detail="The answer could not be saved. Try again."
+        ) from error
+    return ChatResponse(
+        **saved.model_dump(),
+        conversation_id=conversation.id,
         retrieval=[search_response(result) for result in retrieval],
     )

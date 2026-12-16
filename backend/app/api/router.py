@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.api.routes.chat import chat_router
+from app.api.routes.conversations import conversations_router
 from app.api.routes.demo import demo_router
 from app.api.routes.drive_sync import drive_sync_router
 from app.api.routes.evaluations import evaluations_router
@@ -25,6 +26,7 @@ api_router.include_router(google_auth_router)
 api_router.include_router(google_drive_router)
 api_router.include_router(drive_sync_router)
 api_router.include_router(chat_router)
+api_router.include_router(conversations_router)
 api_router.include_router(demo_router)
 api_router.include_router(search_router)
 api_router.include_router(evaluations_router)
