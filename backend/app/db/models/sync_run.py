@@ -52,6 +52,9 @@ class SyncRun(Base):
     files_unsupported: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    # The sync worker's claim: renewed by its heartbeat; once it lapses, the run is claimed again.
+    lease_expires_at: Mapped[datetime | None] = timestamp_column()
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     started_at: Mapped[datetime | None] = timestamp_column()
     completed_at: Mapped[datetime | None] = timestamp_column()
     error_message: Mapped[str | None] = mapped_column(Text)

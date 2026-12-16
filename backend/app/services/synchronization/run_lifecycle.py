@@ -3,10 +3,10 @@
 import logging
 import sys
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final, cast
+from typing import Final
 from uuid import UUID
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models.google_connection import GoogleConnection
@@ -25,6 +25,13 @@ PARTIALLY_FAILED: Final = "partially_failed"
 FAILED: Final = "failed"
 # A run whose progress has not moved for this long is treated as dead (server restart).
 STALE_RUN_AFTER: Final = timedelta(minutes=15)
+# The worker renews its claim on a running run every SYNC_HEARTBEAT; if it dies the lease
+# lapses after SYNC_LEASE and another worker (or the same one, restarted) claims the run.
+SYNC_LEASE: Final = timedelta(minutes=2)
+SYNC_HEARTBEAT: Final = timedelta(seconds=30)
+RETRY_BACKOFF: Final = timedelta(seconds=30)
+MAX_SYNC_ATTEMPTS: Final = 3
+GAVE_UP_MESSAGE: Final = "The sync stopped after 3 attempts. Sync again."
 
 RECONNECT_MESSAGE: Final = "Google access expired. Reconnect Google in Settings, then sync again."
 GOOGLE_UNAVAILABLE_MESSAGE: Final = (
@@ -38,58 +45,66 @@ class SyncAlreadyRunningError(RuntimeError):
     """Raised when a user tries to start a second sync before the first ends."""
 
 
-def fail_interrupted_sync_runs(session: Session) -> int:
-    """Mark runs left running by a previous worker process as failed.
-
-    Pending runs are queued work and stay pending for the worker to claim.
-    shortcut: assumes a single worker process; with several, one starting up would fail
-    another's live runs. Move to per-worker leases then.
-    """
-    result = session.execute(
-        update(SyncRun)
-        .where(SyncRun.status == RUNNING)
-        .values(
-            status=FAILED,
-            error_message="Interrupted by a worker restart. Sync again.",
-            completed_at=datetime.now(UTC),
-        )
-    )
-    session.commit()
-    return cast(CursorResult[Any], result).rowcount
-
-
 def claim_next_sync_run(session: Session) -> SyncRun | None:
-    """Take the oldest queued run and mark it running; None when the queue is empty.
+    """Take the oldest queued run, or a running one whose lease ran out; None when idle.
 
-    SKIP LOCKED lets several workers poll at once without claiming the same run.
+    A lapsed lease means its worker died or is backing off after an error, so the run is
+    claimed again, up to MAX_SYNC_ATTEMPTS. SKIP LOCKED keeps two workers off one run.
     """
-    run = session.scalar(
-        select(SyncRun)
-        .where(SyncRun.status == PENDING, SyncRun.google_connection_id.is_not(None))
-        .order_by(SyncRun.created_at)
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
-    if run is None:
-        session.rollback()
-        return None
-    run.status = RUNNING
-    run.started_at = datetime.now(UTC)
-    session.commit()
-    return run
+    now = datetime.now(UTC)
+    while True:
+        run = session.scalar(
+            select(SyncRun)
+            .where(
+                SyncRun.google_connection_id.is_not(None),
+                or_(
+                    SyncRun.status == PENDING,
+                    and_(SyncRun.status == RUNNING, SyncRun.lease_expires_at < now),
+                ),
+            )
+            .order_by(SyncRun.created_at)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if run is None:
+            session.rollback()
+            return None
+        if run.attempts >= MAX_SYNC_ATTEMPTS:
+            logger.warning("Sync run %s failed %d times; giving up", run.id, run.attempts)
+            run.status = FAILED
+            run.error_message = GAVE_UP_MESSAGE
+            run.completed_at = now
+            session.commit()
+            continue
+        run.status = RUNNING
+        run.attempts += 1
+        run.lease_expires_at = now + SYNC_LEASE
+        run.started_at = now
+        session.commit()
+        return run
 
 
-def fail_claimed_sync_run(session: Session, run_id: UUID) -> None:
-    """Fail a run the worker claimed but could not finish, if it is still marked running."""
+def extend_sync_lease(session: Session, run_id: UUID) -> None:
+    """The worker's heartbeat: keep its claim on a running run (also refreshes updated_at)."""
     session.execute(
         update(SyncRun)
         .where(SyncRun.id == run_id, SyncRun.status == RUNNING)
-        .values(
-            status=FAILED,
-            error_message="The synchronization run could not be completed",
-            completed_at=datetime.now(UTC),
-        )
+        .values(lease_expires_at=datetime.now(UTC) + SYNC_LEASE)
     )
+    session.commit()
+
+
+def retry_sync_run_later(session: Session, run_id: UUID) -> None:
+    """After a worker error, let the lease lapse after a backoff so the run is claimed again.
+
+    30s after the first attempt, 60s after the second; claim_next_sync_run stops at the cap.
+    A no-op once run_sync has finished the run.
+    """
+    run = session.get(SyncRun, run_id, with_for_update=True)
+    if run is None or run.status != RUNNING:
+        session.rollback()
+        return
+    run.lease_expires_at = datetime.now(UTC) + RETRY_BACKOFF * 2 ** max(run.attempts - 1, 0)
     session.commit()
 
 
@@ -124,8 +139,8 @@ def create_sync_run(
         )
     )
     if active_run is not None:
-        # shortcut: staleness is judged by updated_at; a doc taking >15 min would be
-        # wrongly marked interrupted. Move to a worker heartbeat if syncs get that slow.
+        # The worker's heartbeat refreshes updated_at, so only a run no worker has touched
+        # for 15 minutes counts as dead.
         if active_run.updated_at > datetime.now(UTC) - STALE_RUN_AFTER:
             raise SyncAlreadyRunningError("A synchronization run is already in progress")
         logger.warning(
