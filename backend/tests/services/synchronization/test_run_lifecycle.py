@@ -59,7 +59,7 @@ def test_new_sync_run_replaces_a_run_interrupted_by_a_restart() -> None:
     assert session.commits == 1
 
 
-def test_startup_recovery_fails_runs_left_running_by_a_previous_process() -> None:
+def test_worker_startup_fails_only_runs_left_running_by_a_previous_worker() -> None:
     session = FakeSession([])
     session.rows_deleted = 2  # rowcount of the UPDATE
 
@@ -67,4 +67,6 @@ def test_startup_recovery_fails_runs_left_running_by_a_previous_process() -> Non
 
     [statement] = session.executed
     assert statement.startswith("UPDATE sync_runs SET status")
+    # Queued (pending) runs are left for the worker to claim.
+    assert session.parameters[0]["status_1"] == "running"
     assert session.commits == 1

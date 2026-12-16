@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
@@ -19,10 +19,15 @@ class SyncRun(Base):
         CheckConstraint("documents_deleted >= 0", name="ck_sync_runs_deleted_nonnegative"),
         CheckConstraint("documents_failed >= 0", name="ck_sync_runs_failed_nonnegative"),
         CheckConstraint("files_unsupported >= 0", name="ck_sync_runs_unsupported_nonnegative"),
+        Index("ix_sync_runs_pending", "created_at", postgresql_where=text("status = 'pending'")),
     )
 
     id: Mapped[UUID] = uuid_primary_key()
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # Set on runs queued for the sync worker; CLI syncs run inline and leave it empty.
+    google_connection_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("google_connections.id", ondelete="CASCADE")
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False)
     sync_type: Mapped[str] = mapped_column(String(30), nullable=False)
     documents_discovered: Mapped[int] = mapped_column(

@@ -71,7 +71,7 @@ Several processing plans can index the same Docs side by side. Each plan has its
 
 ## Sync
 
-A sync runs as a background task. Only one can run per user at a time, and runs interrupted by a restart are marked failed at startup.
+The API queues a sync as a pending `sync_runs` row, and the sync worker (`make dev-worker`, `app/cli/sync_worker.py`) claims it with `FOR UPDATE SKIP LOCKED` and runs it. Only one sync can run per user at a time. API restarts don't touch queued runs; runs left running by a worker restart are marked failed when the worker starts again.
 
 ```mermaid
 flowchart TD

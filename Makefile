@@ -2,7 +2,7 @@ BACKEND_DIR := backend
 FRONTEND_DIR := frontend
 PYTHON_BIN := $(BACKEND_DIR)/.venv/bin
 
-.PHONY: help install dev-backend dev-frontend lint lint-backend lint-frontend \
+.PHONY: help install dev-backend dev-worker dev-frontend lint lint-backend lint-frontend \
 	typecheck format format-check test test-backend test-frontend build db-up migrate migrate-test \
 	seed-processing-plan check-eval-dataset generate-eval-questions \
 	run-evaluation index-baseline-plans eval-report rotate-token-key bench-sync seed-demo
@@ -11,6 +11,7 @@ help:
 	@printf '%s\n' \
 		'install        Install backend and frontend dependencies' \
 		'dev-backend    Start the FastAPI development server' \
+		'dev-worker     Start the sync worker that runs queued Drive syncs' \
 		'dev-frontend   Start the Vite development server' \
 		'lint           Run backend and frontend linters' \
 		'typecheck      Run backend type checking' \
@@ -37,6 +38,9 @@ install:
 
 dev-backend:
 	$(PYTHON_BIN)/fastapi dev $(BACKEND_DIR)/app/main.py
+
+dev-worker:
+	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.sync_worker
 
 dev-frontend:
 	npm --prefix $(FRONTEND_DIR) run dev -- --host 127.0.0.1

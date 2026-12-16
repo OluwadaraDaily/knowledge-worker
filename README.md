@@ -87,12 +87,15 @@ You need Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node.js 20.19+ with n
    make seed-processing-plan
    ```
 
-7. Run the backend and frontend, each in its own terminal:
+7. Run the backend, the sync worker and the frontend, each in its own terminal:
 
    ```bash
    make dev-backend
+   make dev-worker
    make dev-frontend
    ```
+
+   The API only queues syncs; the worker runs them. Without it, a sync stays pending.
 
 8. Open <http://127.0.0.1:5173>, connect Google, choose folders and sync.
 

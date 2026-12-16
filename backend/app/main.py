@@ -1,22 +1,17 @@
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from app.api.errors.google import google_api_error_handler, google_credential_error_handler
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, request_id
-from app.db.session import get_engine
 from app.integrations.google.client import GoogleApiError
 from app.services.auth.credentials import GoogleCredentialError
-from app.services.synchronization.run_lifecycle import fail_interrupted_sync_runs
 
 logger = logging.getLogger("app.http")
 
@@ -48,27 +43,12 @@ async def log_request(
         request_id.reset(token)
 
 
-@asynccontextmanager
-async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
-    # A restart kills in-process background syncs; release their runs so the user can
-    # sync again immediately instead of waiting for the 15-minute staleness rule.
-    try:
-        with Session(get_engine()) as session:
-            interrupted = fail_interrupted_sync_runs(session)
-        if interrupted:
-            logger.warning("Marked %d interrupted sync runs as failed", interrupted)
-    except (RuntimeError, SQLAlchemyError) as error:
-        logger.warning("Skipped interrupted-sync recovery: %s", type(error).__name__)
-    yield
-
-
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_file)
     application = FastAPI(
         title="Private Knowledge Worker API",
         version="1.0.0",
-        lifespan=lifespan,
     )
     application.add_middleware(
         CORSMiddleware,
