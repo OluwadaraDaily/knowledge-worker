@@ -20,6 +20,13 @@ def upgrade() -> None:
             sa.ForeignKey("google_connections.id", ondelete="CASCADE"),
         ),
     )
+    # Runs queued by the old in-process API have no connection, so the worker would never
+    # claim them and they would block new syncs. Fail them; the user syncs again.
+    op.execute(
+        "UPDATE sync_runs SET status = 'failed', "
+        "error_message = 'Interrupted by an upgrade. Sync again.', completed_at = now() "
+        "WHERE status = 'pending'"
+    )
     # The worker polls for the oldest pending run.
     op.create_index(
         "ix_sync_runs_pending",

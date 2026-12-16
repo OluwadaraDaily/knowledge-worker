@@ -104,6 +104,36 @@ def test_worker_survives_database_and_unexpected_errors(
     assert "secret" not in caplog.text
 
 
+def test_worker_fails_a_claimed_run_that_an_error_left_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = SyncRun(id=uuid4(), user_id=uuid4(), google_connection_id=uuid4(), status="running")
+    sessions: list[WorkerSession] = []
+    released: list[tuple[object, object]] = []
+
+    class BrokenSession(WorkerSession):
+        def get(self, _model: type, _id: object) -> object:
+            raise OperationalError("SELECT", {}, Exception("connection lost"))
+
+    def factory() -> Session:
+        sessions.append(BrokenSession() if not sessions else WorkerSession())
+        return cast(Session, sessions[-1])
+
+    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: run)
+    monkeypatch.setattr(
+        background,
+        "fail_claimed_sync_run",
+        lambda session, run_id: released.append((session, run_id)),
+    )
+
+    background.run_worker(
+        factory, SETTINGS, PROVIDER, should_stop=_stop_after(1), sleep=lambda _s: None
+    )
+
+    # Released through a fresh session, since the error may have broken the first one.
+    assert released == [(sessions[1], run.id)]
+
+
 def test_worker_cli_recovers_interrupted_runs_then_starts_the_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

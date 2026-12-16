@@ -79,6 +79,20 @@ def claim_next_sync_run(session: Session) -> SyncRun | None:
     return run
 
 
+def fail_claimed_sync_run(session: Session, run_id: UUID) -> None:
+    """Fail a run the worker claimed but could not finish, if it is still marked running."""
+    session.execute(
+        update(SyncRun)
+        .where(SyncRun.id == run_id, SyncRun.status == RUNNING)
+        .values(
+            status=FAILED,
+            error_message="The synchronization run could not be completed",
+            completed_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
+
+
 def find_live_sync_run(session: Session, user_id: UUID) -> SyncRun | None:
     """The user's pending or running sync that has made progress recently, if any."""
     return session.scalar(

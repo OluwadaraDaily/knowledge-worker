@@ -8,6 +8,7 @@ from app.db.models.user import User
 from app.services.synchronization.run_lifecycle import (
     claim_next_sync_run,
     create_sync_run,
+    fail_claimed_sync_run,
     fail_interrupted_sync_runs,
 )
 
@@ -56,3 +57,22 @@ def test_worker_restart_fails_running_runs_but_keeps_the_queue(session: Session)
     assert running.error_message == "Interrupted by a worker restart. Sync again."
     assert pending.status == "pending"
     assert isinstance(claim_next_sync_run(session), SyncRun)
+
+
+def test_releasing_a_claimed_run_fails_it_only_while_running(session: Session) -> None:
+    stuck = _connection(session, "stuck@example.com")
+    done = _connection(session, "done@example.com")
+    stuck_run = create_sync_run(session, stuck.user_id, stuck.id)
+    done_run = create_sync_run(session, done.user_id, done.id)
+    claim_next_sync_run(session)
+    claim_next_sync_run(session)
+    done_run.status = "completed"
+    session.commit()
+
+    fail_claimed_sync_run(session, stuck_run.id)
+    fail_claimed_sync_run(session, done_run.id)
+
+    session.refresh(stuck_run)
+    session.refresh(done_run)
+    assert stuck_run.status == "failed"
+    assert done_run.status == "completed"
