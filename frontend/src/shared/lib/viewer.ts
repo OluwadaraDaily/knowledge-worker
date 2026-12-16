@@ -41,6 +41,9 @@ export function useViewer() {
   return useViewerQuery().data
 }
 
+export const DEMO_COOKIES_BLOCKED =
+  'The demo needs cookies for this site. Allow them, then reload the page.'
+
 export const DEMO_UNAVAILABLE =
   'The demo isn’t available right now. Connect Google instead, or try again later.'
 
@@ -72,6 +75,14 @@ export async function renewingDemo<T>(
     if (!expiredDemo) throw error
     await startDemoSession()
     onRenewed()
-    return request()
+    try {
+      return await request()
+    } catch (retryError) {
+      // A fresh session refused at once: the browser isn't keeping the demo cookie.
+      if (retryError instanceof ApiError && retryError.status === 401) {
+        throw new ApiError(0, DEMO_COOKIES_BLOCKED)
+      }
+      throw retryError
+    }
   }
 }

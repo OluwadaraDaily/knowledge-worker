@@ -208,6 +208,19 @@ describe('AskPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('says the demo needs cookies when a renewed session is refused too', async () => {
+    localStorage.setItem(DEMO_FLAG, '1')
+    viewerKind = 'none'
+    await renderAskPage(response({}, false, 401), response({}, false, 401))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The demo needs cookies for this site.',
+    )
+    expect(
+      screen.queryByRole('link', { name: 'Reconnect Google' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('asks a Google user to reconnect, even after an old demo', async () => {
     localStorage.setItem(DEMO_FLAG, '1')
     viewerKind = 'google'
