@@ -7,6 +7,10 @@ export type Viewer = { kind: 'google' | 'demo' | 'none'; is_owner: boolean }
 
 export const VIEWER_QUERY_KEY = ['viewer']
 
+// Set when this browser starts the demo, cleared once a Google account signs in. It
+// outlives the one-hour demo cookie, so an expired demo can be renewed, not sent to Google.
+const DEMO_FLAG = 'knowledge-worker:demo'
+
 async function fetchViewer(): Promise<Viewer> {
   const response = await fetch(API_BASE + '/viewer', {
     credentials: 'include',
@@ -14,7 +18,14 @@ async function fetchViewer(): Promise<Viewer> {
   if (!response.ok) {
     throw new ApiError(response.status, 'Could not reach the workspace.')
   }
-  return (await response.json()) as Viewer
+  const viewer = (await response.json()) as Viewer
+  if (viewer.kind === 'google') forgetDemo()
+  return viewer
+}
+
+/** Called once a Google account is signed in: its 401s must ask to reconnect. */
+export function forgetDemo() {
+  localStorage.removeItem(DEMO_FLAG)
 }
 
 export function useViewerQuery() {
@@ -40,4 +51,27 @@ export async function startDemoSession(): Promise<void> {
     credentials: 'include',
   })
   if (!response.ok) throw new ApiError(response.status, DEMO_UNAVAILABLE)
+  localStorage.setItem(DEMO_FLAG, '1')
+}
+
+/**
+ * Runs a request; if it fails as signed out and this browser was in the demo, starts a
+ * new demo session and runs it once more. A Google user's 401 is passed on unchanged.
+ */
+export async function renewingDemo<T>(
+  request: () => Promise<T>,
+  onRenewed: () => void,
+): Promise<T> {
+  try {
+    return await request()
+  } catch (error) {
+    const expiredDemo =
+      error instanceof ApiError &&
+      error.status === 401 &&
+      localStorage.getItem(DEMO_FLAG) !== null
+    if (!expiredDemo) throw error
+    await startDemoSession()
+    onRenewed()
+    return request()
+  }
 }

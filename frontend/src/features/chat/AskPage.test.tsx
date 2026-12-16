@@ -26,6 +26,9 @@ const answered = {
   sources: [source],
 }
 
+let viewerKind: 'google' | 'demo' | 'none' = 'google'
+const DEMO_FLAG = 'knowledge-worker:demo'
+
 function response(body: object, ok = true, status = 200) {
   return Promise.resolve({ ok, status, json: async () => body })
 }
@@ -34,12 +37,14 @@ const plan = () => response({ id: 'plan-1', name: 'heading-aware / 800' })
 
 async function renderAskPage(...responses: Promise<unknown>[]) {
   const queue = [...responses]
-  // The nav asks who is using the app; every other request takes the next response.
-  const fetchMock = vi.fn((url: string) =>
-    url.endsWith('/viewer')
-      ? response({ kind: 'google', is_owner: true })
-      : queue.shift(),
-  )
+  // The nav asks who is using the app, and an expired demo starts a new session; every
+  // other request takes the next response.
+  const fetchMock = vi.fn((url: string) => {
+    if (url.endsWith('/viewer'))
+      return response({ kind: viewerKind, is_owner: true })
+    if (url.endsWith('/demo/session')) return response({}, true, 204)
+    return queue.shift()
+  })
   vi.stubGlobal('fetch', fetchMock)
   window.history.replaceState({}, '', '/ask')
   render(<App router={createAppRouter()} />)
@@ -56,6 +61,8 @@ async function askReady(input: HTMLElement, text: string) {
 describe('AskPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    localStorage.clear()
+    viewerKind = 'google'
   })
 
   it('answers with sources, clears the input, and reveals citations on demand', async () => {
@@ -169,6 +176,50 @@ describe('AskPage', () => {
       'The demo has answered all the questions it can for today.',
     )
     expect(input).toHaveValue('Who founded Larkspur?')
+  })
+
+  it('renews an expired demo session and answers the question', async () => {
+    localStorage.setItem(DEMO_FLAG, '1')
+    viewerKind = 'demo'
+    const { fetchMock, input } = await renderAskPage(
+      plan(),
+      response({}, false, 401),
+      response(answered),
+    )
+
+    await askReady(input, 'When does the beta start?')
+
+    expect(
+      await screen.findByText(
+        'The private beta starts two weeks before the launch.',
+      ),
+    ).toBeInTheDocument()
+    const urls = fetchMock.mock.calls.map(([url]) => url)
+    expect(urls.filter((url) => url.endsWith('/demo/session'))).toHaveLength(1)
+    expect(urls.filter((url) => url.endsWith('/chat'))).toHaveLength(2)
+  })
+
+  it('renews an expired demo session when the page opens', async () => {
+    localStorage.setItem(DEMO_FLAG, '1')
+    viewerKind = 'none'
+    const { input } = await renderAskPage(response({}, false, 401), plan())
+
+    await waitFor(() => expect(input).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('asks a Google user to reconnect, even after an old demo', async () => {
+    localStorage.setItem(DEMO_FLAG, '1')
+    viewerKind = 'google'
+    const { fetchMock } = await renderAskPage(response({}, false, 401))
+
+    // Seeing a Google account clears the demo memory, so its 401 is not a demo's.
+    await waitFor(() => expect(localStorage.getItem(DEMO_FLAG)).toBeNull())
+    expect(
+      await screen.findByRole('link', { name: 'Reconnect Google' }),
+    ).toBeInTheDocument()
+    const urls = fetchMock.mock.calls.map(([url]) => url)
+    expect(urls.some((url) => url.endsWith('/demo/session'))).toBe(false)
   })
 
   it('asks the user to reconnect when Google access is gone', async () => {

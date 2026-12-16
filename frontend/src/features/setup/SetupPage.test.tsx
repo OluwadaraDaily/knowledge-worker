@@ -102,6 +102,21 @@ describe('SetupPage', () => {
     expect(nav).not.toHaveTextContent('Settings')
   })
 
+  it('forgets an earlier demo once Google is connected', async () => {
+    localStorage.setItem('knowledge-worker:demo', '1')
+    stubApi({
+      ...connected,
+      'GET /drive/folders/selected': { status: 200, body: [] },
+      'GET /drive/sync/runs/latest': { status: 404 },
+      'GET /drive/folders/tree': { status: 200, body: { folders: [] } },
+    })
+    await renderAt('/setup')
+
+    await waitFor(() =>
+      expect(localStorage.getItem('knowledge-worker:demo')).toBeNull(),
+    )
+  })
+
   it('says when the demo is not available', async () => {
     stubApi({
       'GET /auth/google/status': { status: 200, body: { connected: false } },

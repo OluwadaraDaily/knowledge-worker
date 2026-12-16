@@ -1,4 +1,5 @@
 import { API_BASE, ApiError } from '../../shared/lib/api'
+import { forgetDemo } from '../../shared/lib/viewer'
 
 export type ConnectionStatus = { connected: boolean; email: string | null }
 
@@ -11,7 +12,10 @@ export async function fetchConnection(): Promise<ConnectionStatus> {
   if (!response.ok) {
     throw new ApiError(response.status, 'Could not reach the workspace.')
   }
-  return (await response.json()) as ConnectionStatus
+  const status = (await response.json()) as ConnectionStatus
+  // Google sign-in lands on setup, which reads this before Ask can see a 401.
+  if (status.connected) forgetDemo()
+  return status
 }
 
 export const GOOGLE_START_URL = API_BASE + '/auth/google/start'
