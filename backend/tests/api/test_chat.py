@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
@@ -24,7 +25,6 @@ from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
 from app.main import create_app
-from app.services.demo.limits import DemoChatLimiter
 from app.services.retrieval import question_retrieval
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
 
@@ -320,6 +320,15 @@ def test_chat_says_when_text_questions_need_an_embedding_provider() -> None:
     assert response.json() == {"detail": "Embedding provider is not configured"}
 
 
+class OneChatLimiter:
+    def __init__(self) -> None:
+        self.taken = 0
+
+    def take(self, _session: object, _address: str) -> str | None:
+        self.taken += 1
+        return None if self.taken == 1 else "address"
+
+
 @pytest.mark.parametrize(("demo", "second_status"), [(True, 429), (False, 404)])
 def test_only_demo_chats_are_capped(demo: bool, second_status: int) -> None:
     app = create_app()
@@ -327,7 +336,7 @@ def test_only_demo_chats_are_capped(demo: bool, second_status: int) -> None:
         "MissingConfigSession", (), {"scalar": lambda _self, _statement: None}
     )()
     app.dependency_overrides[require_viewer] = lambda: Viewer(user_id=uuid4(), demo=demo)
-    limiter = DemoChatLimiter(per_address_per_hour=1, per_day=100)
+    limiter = OneChatLimiter()
     app.dependency_overrides[get_demo_chat_limiter] = lambda: limiter
     app.dependency_overrides[get_optional_embedding_provider] = lambda: None
     app.dependency_overrides[get_llm_provider] = lambda: LLMProvider("{}")
@@ -343,3 +352,26 @@ def test_only_demo_chats_are_capped(demo: bool, second_status: int) -> None:
     assert second.status_code == second_status
     if demo:
         assert second.json()["detail"] == LIMIT_MESSAGES["address"]
+
+
+def test_a_demo_chat_is_refused_when_its_count_cannot_be_saved() -> None:
+    class BrokenLimiter:
+        def take(self, _session: object, _address: str) -> str | None:
+            raise OperationalError("insert", {}, Exception("database down"))
+
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: object()
+    app.dependency_overrides[require_viewer] = lambda: Viewer(user_id=uuid4(), demo=True)
+    app.dependency_overrides[get_demo_chat_limiter] = BrokenLimiter
+    app.dependency_overrides[get_llm_provider] = lambda: LLMProvider("{}")
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/chat",
+                json={"question": "Who founded Larkspur?", "processing_plan_id": str(uuid4())},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert "database down" not in response.text

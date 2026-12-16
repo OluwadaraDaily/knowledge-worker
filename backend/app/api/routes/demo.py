@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.viewer import DEMO_UNAVAILABLE
 from app.core.config import get_settings
 from app.db.session import get_session
 from app.services.auth.credentials import CredentialEncryptionError
@@ -15,8 +16,6 @@ from app.services.demo.sessions import (
 )
 
 demo_router = APIRouter(prefix="/demo")
-
-DEMO_UNAVAILABLE = "The demo is not available right now"
 
 
 @demo_router.post("/session", status_code=204, summary="Start a demo session on the sample docs")
