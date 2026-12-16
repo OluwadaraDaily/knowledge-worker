@@ -71,6 +71,51 @@ describe('SetupPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('starts the demo and opens Ask with the demo banner', async () => {
+    let demo = false
+    stubApi({
+      'GET /auth/google/status': { status: 200, body: { connected: false } },
+      'POST /demo/session': () => {
+        demo = true
+        return { status: 204 }
+      },
+      'GET /viewer': () => ({
+        status: 200,
+        body: { kind: demo ? 'demo' : 'none', is_owner: false },
+      }),
+      'GET /search/processing-plans/active': {
+        status: 200,
+        body: { id: 'plan-demo', name: 'heading-aware / 800' },
+      },
+    })
+    const router = await renderAt('/setup')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try the demo' }))
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/ask'))
+    expect(
+      await screen.findByRole('complementary', { name: 'Demo' }),
+    ).toHaveTextContent('You’re trying the demo.')
+    const nav = screen.getAllByRole('navigation', { name: 'Main' })[0]
+    expect(nav).toHaveTextContent('Ask')
+    expect(nav).not.toHaveTextContent('Sources')
+    expect(nav).not.toHaveTextContent('Settings')
+  })
+
+  it('says when the demo is not available', async () => {
+    stubApi({
+      'GET /auth/google/status': { status: 200, body: { connected: false } },
+      'POST /demo/session': { status: 503 },
+    })
+    await renderAt('/setup')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try the demo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The demo isn’t available right now.',
+    )
+  })
+
   it('explains a cancelled Google sign-in', async () => {
     stubApi({
       'GET /auth/google/status': { status: 200, body: { connected: false } },

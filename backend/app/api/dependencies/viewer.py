@@ -22,19 +22,27 @@ class Viewer:
     demo: bool
 
 
-def require_viewer(
+def get_optional_viewer(
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection | None, Depends(get_optional_google_connection)],
     demo_session: Annotated[str | None, Cookie(alias=DEMO_COOKIE)] = None,
-) -> Viewer:
-    """A Google sign-in wins over a demo cookie; neither is a 401."""
+) -> Viewer | None:
+    """A Google sign-in wins over a demo cookie; None when there is neither."""
     if connection is not None:
         return Viewer(user_id=connection.user_id, demo=False)
     if demo_session and demo_session_valid(demo_session, get_settings()):
         user_id = demo_user_id(session)
         if user_id is not None:
             return Viewer(user_id=user_id, demo=True)
-    raise HTTPException(status_code=401, detail="Google account is not connected")
+    return None
+
+
+def require_viewer(
+    viewer: Annotated[Viewer | None, Depends(get_optional_viewer)],
+) -> Viewer:
+    if viewer is None:
+        raise HTTPException(status_code=401, detail="Google account is not connected")
+    return viewer
 
 
 LIMIT_MESSAGES = {

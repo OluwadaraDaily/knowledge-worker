@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
-from app.api.dependencies.viewer import Viewer, require_viewer
+from app.api.dependencies.google import get_optional_google_connection
+from app.api.dependencies.viewer import Viewer, get_optional_viewer
 from app.api.routes.drive_sync import drive_sync_router
 from app.api.routes.evaluations import evaluations_router
 from app.api.routes.google_drive import google_drive_router
@@ -140,6 +141,35 @@ def test_no_demo_session_before_the_demo_is_seeded(
 def test_a_google_sign_in_wins_over_a_demo_cookie(session: Session) -> None:
     owner = SimpleNamespace(user_id=uuid4())
 
-    viewer = require_viewer(session, cast(GoogleConnection, owner), demo_session="any")
+    viewer = get_optional_viewer(session, cast(GoogleConnection, owner), demo_session="any")
 
     assert viewer == Viewer(user_id=owner.user_id, demo=False)
+
+
+def test_viewer_says_nobody_then_demo(
+    seeded: None, app_for: tuple[TestClient, RecordingLLM]
+) -> None:
+    client, _ = app_for
+
+    before = client.get("/api/v1/viewer").json()
+    client.post("/api/v1/demo/session")
+    after = client.get("/api/v1/viewer").json()
+
+    assert before == {"kind": "none", "is_owner": False}
+    assert after == {"kind": "demo", "is_owner": False}
+
+
+@pytest.mark.parametrize(("email", "is_owner"), [("owner@example.com", True), ("b@x.com", False)])
+def test_viewer_says_google_and_whether_it_is_the_owner(
+    app_for: tuple[TestClient, RecordingLLM],
+    monkeypatch: pytest.MonkeyPatch,
+    email: str,
+    is_owner: bool,
+) -> None:
+    client, _ = app_for
+    monkeypatch.setenv("OWNER_EMAIL", "owner@example.com")
+    get_settings.cache_clear()
+    signed_in = SimpleNamespace(user_id=uuid4(), email=email)
+    client.app.dependency_overrides[get_optional_google_connection] = lambda: signed_in  # type: ignore[attr-defined]
+
+    assert client.get("/api/v1/viewer").json() == {"kind": "google", "is_owner": is_owner}

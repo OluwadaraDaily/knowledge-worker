@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 
-import { NAV_ITEMS } from './navItems'
+import { useViewer } from '../lib/viewer'
+import { navItemsFor } from './navItems'
 
 /** Labels are always shown in the drawer; the rail hides them between md and lg. */
 export function NavLinks({
@@ -10,9 +11,10 @@ export function NavLinks({
   compact?: boolean
   onNavigate?: () => void
 }) {
+  const items = navItemsFor(useViewer())
   return (
     <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-      {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+      {items.map(({ to, label, icon: Icon }) => (
         <li key={to}>
           <Link
             to={to}
