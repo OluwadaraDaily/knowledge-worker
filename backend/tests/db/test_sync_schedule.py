@@ -5,13 +5,23 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.models.google_connection import GoogleConnection
+from app.db.models.indexed_folder import IndexedFolder
+from app.db.models.picked_document import PickedDocument
 from app.db.models.sync_run import SyncRun
 from app.db.models.sync_state import SyncState
 from app.db.models.user import User
 from app.services.synchronization.run_lifecycle import create_sync_run
 from app.services.synchronization.schedule import queue_scheduled_syncs
 
-ALLOWED = ["due@example.com", "recent@example.com", "failed@example.com", "fresh@example.com"]
+ALLOWED = [
+    "due@example.com",
+    "picked@example.com",
+    "recent@example.com",
+    "failed@example.com",
+    "fresh@example.com",
+    "empty@example.com",
+    "disabled@example.com",
+]
 SETTINGS = Settings(allowed_emails=ALLOWED, sync_interval_minutes=10)
 
 
@@ -22,6 +32,7 @@ def _account(
     bookmark: bool = True,
     last_status: str | None = "completed",
     finished_ago: timedelta = timedelta(minutes=30),
+    source: str | None = "folder",
 ) -> GoogleConnection:
     user = User(email=email)
     session.add(user)
@@ -36,6 +47,14 @@ def _account(
             change_page_token="bookmark" if bookmark else None,
         )
     )
+    if source == "folder":
+        session.add(IndexedFolder(user_id=user.id, google_folder_id="f-" + email, name="Notes"))
+    elif source == "pick":
+        session.add(PickedDocument(user_id=user.id, google_file_id="d-" + email, name="Plan"))
+    elif source == "disabled":
+        session.add(
+            IndexedFolder(user_id=user.id, google_folder_id="f-" + email, name="Old", enabled=False)
+        )
     if last_status is not None:
         run = create_sync_run(session, user.id, connection.id)
         run.status = last_status
@@ -60,11 +79,15 @@ def test_queues_a_sync_only_for_accounts_that_are_due(session: Session) -> None:
     failed = _account(session, "failed@example.com", last_status="failed")
     never_synced = _account(session, "fresh@example.com", bookmark=False)
     signed_out = _account(session, "removed@example.com")  # no longer on the allowlist
+    picked = _account(session, "picked@example.com", source="pick")
+    nothing_selected = _account(session, "empty@example.com", source=None)
+    only_disabled = _account(session, "disabled@example.com", source="disabled")
 
-    assert queue_scheduled_syncs(session, SETTINGS) == 1
+    assert queue_scheduled_syncs(session, SETTINGS) == 2
 
     assert len(_pending_for(session, due)) == 1
-    for skipped in (recent, failed, never_synced, signed_out):
+    assert len(_pending_for(session, picked)) == 1
+    for skipped in (recent, failed, never_synced, signed_out, nothing_selected, only_disabled):
         assert _pending_for(session, skipped) == []
     # The queued run is now the latest, so the next check queues nothing more.
     assert queue_scheduled_syncs(session, SETTINGS) == 0
