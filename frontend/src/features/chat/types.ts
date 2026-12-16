@@ -40,3 +40,17 @@ export type AnswerState =
 
 /** One question in the thread and its answer so far. */
 export type Turn = { id: number; question: string; answer: AnswerState }
+
+/** What `POST /chat` returns: the answer and the saved chat it went into. */
+export type ChatAnswer = ChatResponse & { conversation_id: string }
+
+export type ConversationSummary = {
+  id: string
+  title: string
+  updated_at: string
+}
+
+/** A saved chat as reopened: its questions and the answers they got. */
+export type Conversation = ConversationSummary & {
+  turns: { question: string; answer: ChatResponse }[]
+}
