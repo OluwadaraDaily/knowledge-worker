@@ -47,6 +47,9 @@ const appShellRoute = createRoute({
 const askRoute = createRoute({
   getParentRoute: () => appShellRoute,
   path: '/ask',
+  // ?chat=<id> is the saved chat on screen, so a reload or a link reopens it.
+  validateSearch: (search: Record<string, unknown>): { chat?: string } =>
+    typeof search.chat === 'string' && search.chat ? { chat: search.chat } : {},
   component: AskPage,
 })
 

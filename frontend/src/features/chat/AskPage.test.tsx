@@ -27,6 +27,7 @@ const answered = {
 }
 
 let viewerKind: 'google' | 'demo' | 'none' = 'google'
+let savedChats: object[] = []
 const DEMO_FLAG = 'knowledge-worker:demo'
 
 function response(body: object, ok = true, status = 200) {
@@ -44,6 +45,7 @@ async function renderAskPage(...responses: Promise<unknown>[]) {
       if (url.endsWith('/viewer'))
         return response({ kind: viewerKind, is_owner: true })
       if (url.endsWith('/demo/session')) return response({}, true, 204)
+      if (url.endsWith('/conversations')) return response(savedChats)
       return queue.shift()
     },
   )
@@ -65,6 +67,7 @@ describe('AskPage', () => {
     vi.unstubAllGlobals()
     localStorage.clear()
     viewerKind = 'google'
+    savedChats = []
   })
 
   it('answers with sources, clears the input, and reveals citations on demand', async () => {
@@ -88,7 +91,7 @@ describe('AskPage', () => {
       }),
     ).toHaveAttribute('href', source.web_url)
     expect(input).toHaveValue('')
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8000/api/v1/chat',
       expect.objectContaining({
         method: 'POST',

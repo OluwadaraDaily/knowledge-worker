@@ -54,7 +54,10 @@ describe('AppShell', () => {
 
   it('opens the mobile drawer and closes it after navigating', async () => {
     await renderAt('/ask')
-    const drawer = screen.getByRole('dialog', { hidden: true })
+    // Ask also has a (closed) chats panel, so pick the navigation drawer by its label.
+    const drawer = document.querySelector<HTMLDialogElement>(
+      'dialog[aria-label="Navigation"]',
+    )!
 
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
     expect(drawer).toHaveAttribute('open')
