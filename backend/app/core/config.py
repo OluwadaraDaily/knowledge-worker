@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     chat_model: str = "gpt-4.1"
     # Docs downloaded and embedded at once during a sync; 1 processes them one by one.
     sync_concurrency: int = Field(default=4, ge=1, le=16)
+    # The sync worker queues an incremental sync this often for each synced account; 0 = off.
+    sync_interval_minutes: int = Field(default=10, ge=0)
     # Private evaluation datasets and saved runs (git-ignored); read by the evals API.
     evals_dir: Path = BACKEND_DIR / "evals"
     # Empty disables file logging (tests do this); console logging is always on.
