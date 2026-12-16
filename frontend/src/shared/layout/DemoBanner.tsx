@@ -19,8 +19,7 @@ export function DemoBanner() {
         <p className="m-0">
           <span className="font-medium text-text">You’re trying the demo.</span>{' '}
           Answers come from four sample documents about Larkspur, a made-up
-          coffee roaster. Try “How long do customers have to return unopened
-          bags?”
+          coffee roaster.
         </p>
         <p className="m-0 mt-1 flex flex-wrap gap-x-4">
           <Link

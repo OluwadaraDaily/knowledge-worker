@@ -1,10 +1,13 @@
+import { useViewer } from '../../shared/lib/viewer'
 import { AnswerView } from './AnswerView'
 import { Composer } from './Composer'
+import { DemoQuestions } from './DemoQuestions'
 import { SetupNotice } from './SetupNotice'
 import { useAsk } from './useAsk'
 
 export function AskPage() {
   const { plan, question, setQuestion, askedQuestion, answer, ask } = useAsk()
+  const demo = useViewer()?.kind === 'demo'
 
   // One tree for both layouts so the composer is never remounted (keeps focus).
   return (
@@ -45,6 +48,12 @@ export function AskPage() {
               : 'Ask about your documents'
           }
         />
+        {demo && !askedQuestion && (
+          <DemoQuestions
+            onAsk={(text) => void ask(text)}
+            disabled={plan.status !== 'ready'}
+          />
+        )}
       </div>
     </div>
   )
