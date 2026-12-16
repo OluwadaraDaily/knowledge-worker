@@ -109,6 +109,31 @@ describe('AskPage', () => {
     ).toBeVisible()
   })
 
+  it('empties and locks the box while answering, then frees it with focus kept', async () => {
+    let finish: (value: unknown) => void = () => {}
+    const pending = new Promise((resolve) => {
+      finish = resolve
+    })
+    const { input } = await renderAskPage(plan(), pending)
+    await waitFor(() => expect(input).toBeEnabled())
+    input.focus()
+
+    await askReady(input, 'When does the beta start?')
+
+    expect(
+      screen.getByRole('heading', { name: 'When does the beta start?' }),
+    ).toBeInTheDocument()
+    expect(input).toHaveValue('')
+    expect(input).toHaveAttribute('readonly')
+    expect(input).toHaveAttribute('placeholder', 'Answering…')
+
+    finish({ ok: true, status: 200, json: async () => answered })
+
+    await waitFor(() => expect(input).not.toHaveAttribute('readonly'))
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+  })
+
   it('adds a new line on Shift+Enter instead of sending', async () => {
     const { fetchMock, input } = await renderAskPage(plan())
     await waitFor(() => expect(input).toBeEnabled())
