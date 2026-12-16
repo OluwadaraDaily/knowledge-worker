@@ -3,9 +3,6 @@ import { Link } from '@tanstack/react-router'
 import { useViewer } from '../lib/viewer'
 import { link } from '../ui/styles'
 
-const SAMPLE_DOCS_URL =
-  'https://github.com/OluwadaraDaily/knowledge-worker/tree/main/docs/examples/sample-docs'
-
 /** Says what a demo visitor is looking at, and how to use their own Docs instead. */
 export function DemoBanner() {
   if (useViewer()?.kind !== 'demo') return null
@@ -26,9 +23,14 @@ export function DemoBanner() {
           bags?”
         </p>
         <p className="m-0 mt-1 flex flex-wrap gap-x-4">
-          <a href={SAMPLE_DOCS_URL} className={link}>
+          <Link
+            to="/demo/documents"
+            target="_blank"
+            rel="noopener"
+            className={link}
+          >
             Read the documents
-          </a>
+          </Link>
           <Link to="/setup" className={link}>
             Use your own Google Docs
           </Link>
