@@ -20,6 +20,7 @@ from app.services.synchronization.run_lifecycle import (
     extend_sync_lease,
     retry_sync_run_later,
 )
+from app.services.synchronization.schedule import queue_scheduled_syncs
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +32,16 @@ def run_worker(
     *,
     poll_seconds: float = 2.0,
     heartbeat_seconds: float = SYNC_HEARTBEAT.total_seconds(),
+    schedule_every: float = 60.0,
     should_stop: Callable[[], bool] = lambda: False,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Process queued runs one at a time, waiting poll_seconds whenever the queue is empty."""
+    """Process queued runs one at a time, waiting poll_seconds whenever the queue is empty.
+
+    While idle it also queues scheduled syncs, at most every schedule_every seconds.
+    """
+    next_schedule = clock()
     while not should_stop():
         claimed: UUID | None = None
         stop_heartbeat = threading.Event()
@@ -64,8 +71,23 @@ def run_worker(
                 heartbeat.join()
         if claimed is not None:
             _retry_later(session_factory, claimed)
-        else:
-            sleep(poll_seconds)
+            continue
+        if clock() >= next_schedule:
+            next_schedule = clock() + schedule_every
+            if _queue_scheduled(session_factory, settings):
+                continue  # claim the new runs right away
+        sleep(poll_seconds)
+
+
+def _queue_scheduled(session_factory: Callable[[], Session], settings: Settings) -> int:
+    try:
+        with session_factory() as session:
+            return queue_scheduled_syncs(session, settings)
+    except SQLAlchemyError as error:
+        logger.warning("Could not queue scheduled syncs: %s", type(error).__name__)
+    except Exception:
+        logger.exception("Scheduling syncs hit an unexpected error")
+    return 0
 
 
 def _process(

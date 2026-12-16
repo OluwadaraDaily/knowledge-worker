@@ -31,6 +31,11 @@ class WorkerSession:
         return self.found
 
 
+@pytest.fixture(autouse=True)
+def _no_scheduling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(background, "queue_scheduled_syncs", lambda _session, _settings: 0)
+
+
 PROVIDER = cast(EmbeddingProvider, FakeProvider())
 SETTINGS = cast(Settings, object())
 
@@ -184,6 +189,59 @@ def test_worker_waits_for_an_in_flight_heartbeat_before_backing_off(
     # The backoff is written last, so no heartbeat can replace it with a full lease.
     assert calls[-1] == "retry"
     assert "extend" in calls
+
+
+def test_idle_worker_queues_scheduled_syncs_once_per_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    scheduled: list[float] = []
+    sleeps: list[float] = []
+
+    def schedule(_session: object, _settings: object) -> int:
+        scheduled.append(now[0])
+        return 1 if len(scheduled) == 1 else 0
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: None)
+    monkeypatch.setattr(background, "queue_scheduled_syncs", schedule)
+
+    background.run_worker(
+        lambda: cast(Session, WorkerSession()),
+        SETTINGS,
+        PROVIDER,
+        poll_seconds=20,
+        schedule_every=60,
+        should_stop=_stop_after(8),
+        sleep=sleep,
+        clock=lambda: now[0],
+    )
+
+    # At start, then once a minute; after queuing it polls again at once instead of sleeping.
+    assert scheduled == [0.0, 60.0, 120.0]
+    assert len(sleeps) == 7
+
+
+def test_a_scheduling_error_does_not_stop_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_session: object, _settings: object) -> int:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: None)
+    monkeypatch.setattr(background, "queue_scheduled_syncs", broken)
+    sleeps: list[float] = []
+
+    background.run_worker(
+        lambda: cast(Session, WorkerSession()),
+        SETTINGS,
+        PROVIDER,
+        should_stop=_stop_after(2),
+        sleep=sleeps.append,
+    )
+
+    assert len(sleeps) == 2
 
 
 def test_worker_cli_starts_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
