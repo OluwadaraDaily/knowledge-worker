@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { ApiError } from '../../shared/lib/api'
 import { renewingDemo, VIEWER_QUERY_KEY } from '../../shared/lib/viewer'
@@ -8,14 +8,14 @@ import {
   requestActiveProcessingPlan,
   requestAnswer,
 } from './api'
-import type { AnswerState, PlanState } from './types'
+import type { AnswerState, PlanState, Turn } from './types'
 
-/** The active plan to search with, the draft question, and the latest answer. */
+/** The active plan to search with, the draft question, and the thread of questions. */
 export function useAsk() {
   const [plan, setPlan] = useState<PlanState>({ status: 'loading' })
   const [question, setQuestion] = useState('')
-  const [askedQuestion, setAskedQuestion] = useState('')
-  const [answer, setAnswer] = useState<AnswerState>({ status: 'idle' })
+  const [turns, setTurns] = useState<Turn[]>([])
+  const nextId = useRef(0)
   const queryClient = useQueryClient()
 
   useEffect(() => {
@@ -41,28 +41,49 @@ export function useAsk() {
     return () => controller.abort()
   }, [queryClient])
 
-  async function ask(text: string) {
-    if (plan.status !== 'ready') return
-    setAskedQuestion(text)
-    // The question now shows above, so the box empties at once.
-    setQuestion('')
-    setAnswer({ status: 'loading' })
+  function setAnswer(id: number, answer: AnswerState) {
+    setTurns((all) =>
+      all.map((turn) => (turn.id === id ? { ...turn, answer } : turn)),
+    )
+  }
+
+  async function run(id: number, text: string, planId: string) {
+    setAnswer(id, { status: 'loading' })
+    // The question shows in the thread, so it leaves the box (unless something else is typed).
+    setQuestion((draft) => (draft === text ? '' : draft))
     try {
       const response = await renewingDemo(
-        () => requestAnswer(text, plan.plan.id),
+        () => requestAnswer(text, planId),
         () =>
           void queryClient.invalidateQueries({ queryKey: VIEWER_QUERY_KEY }),
       )
-      setAnswer({ status: 'answered', response })
+      setAnswer(id, { status: 'answered', response })
     } catch (error) {
-      // Back in the box, so it can be edited or sent again.
-      setQuestion(text)
-      setAnswer({
+      // Back in an empty box, so it can be edited or sent again.
+      setQuestion((draft) => (draft.trim() ? draft : text))
+      setAnswer(id, {
         status: 'error',
         message: error instanceof Error ? error.message : DEFAULT_ERROR,
       })
     }
   }
 
-  return { plan, question, setQuestion, askedQuestion, answer, ask }
+  async function ask(text: string) {
+    if (plan.status !== 'ready') return
+    const id = nextId.current++
+    setTurns((all) => [
+      ...all,
+      { id, question: text, answer: { status: 'loading' } },
+    ])
+    setQuestion('')
+    await run(id, text, plan.plan.id)
+  }
+
+  async function retry(turn: Turn) {
+    if (plan.status === 'ready') await run(turn.id, turn.question, plan.plan.id)
+  }
+
+  const busy = turns.some((turn) => turn.answer.status === 'loading')
+
+  return { plan, question, setQuestion, turns, busy, ask, retry }
 }

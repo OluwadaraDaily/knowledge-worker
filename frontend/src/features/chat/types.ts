@@ -37,3 +37,6 @@ export type AnswerState =
   | { status: 'loading' }
   | { status: 'answered'; response: ChatResponse }
   | { status: 'error'; message: string }
+
+/** One question in the thread and its answer so far. */
+export type Turn = { id: number; question: string; answer: AnswerState }

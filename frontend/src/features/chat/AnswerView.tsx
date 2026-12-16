@@ -16,10 +16,10 @@ export function AnswerView({
   onRetry: () => void
 }) {
   return (
-    <article className="flex flex-1 flex-col gap-6 pt-6 pb-8 md:pt-10">
-      <h1 className="m-0 text-xl font-semibold tracking-tight text-text md:text-2xl">
+    <article className="flex flex-col gap-6 pt-6 pb-8 md:pt-10">
+      <h2 className="m-0 text-xl font-semibold tracking-tight text-text md:text-2xl">
         {question}
-      </h1>
+      </h2>
       {answer.status === 'loading' && <Thinking />}
       {answer.status === 'error' && (
         <div

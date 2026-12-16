@@ -171,6 +171,76 @@ describe('AskPage', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('keeps every question and answer in one thread', async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const second = {
+      ...answered,
+      answer: 'Refunds go back to the original card.',
+      sources: [
+        { ...source, source_id: 'source-2', document_title: 'Refunds' },
+      ],
+      citations: [],
+    }
+    const { input } = await renderAskPage(
+      plan(),
+      response(answered),
+      response(second),
+    )
+
+    await askReady(input, 'When does the beta start?')
+    await screen.findByText(answered.answer)
+    await askReady(input, 'Where do refunds go?')
+    await screen.findByText(second.answer)
+
+    const first = screen.getByRole('heading', {
+      name: 'When does the beta start?',
+    })
+    const latest = screen.getByRole('heading', { name: 'Where do refunds go?' })
+    expect(
+      first.compareDocumentPosition(latest) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(screen.getByText(answered.answer)).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Open Refunds in Google Docs' }),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    // The second question was brought into view; the first needed no scroll.
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a failed answer on its own turn and retries just that one', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const { input } = await renderAskPage(
+      plan(),
+      response(answered),
+      response({}, false, 503),
+      response({ ...answered, answer: 'Second answer, on retry.' }),
+    )
+
+    await askReady(input, 'First question?')
+    await screen.findByText(answered.answer)
+    await askReady(input, 'Second question?')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong while answering.',
+    )
+    expect(screen.getByText(answered.answer)).toBeInTheDocument()
+    expect(input).toHaveValue('Second question?')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(
+      await screen.findByText('Second answer, on retry.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('heading', { name: 'Second question?' }),
+    ).toHaveLength(1)
+    expect(input).toHaveValue('')
+  })
+
   it('adds a new line on Shift+Enter instead of sending', async () => {
     const { fetchMock, input } = await renderAskPage(plan())
     await waitFor(() => expect(input).toBeEnabled())
