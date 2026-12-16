@@ -23,6 +23,7 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.picked_document import PickedDocument
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_state import SyncState
 from app.db.models.user import User
 from app.db.session import get_test_engine
 from app.services.document_processing.plan_specs import ensure_default_processing_plan
@@ -60,6 +61,15 @@ def queued_run(engine: Engine) -> Iterator[UUID]:
     with Session(engine) as session:
         session.execute(delete(User).where(User.email == EMAIL))  # a crashed earlier run
         previous = session.scalar(select(ProcessingPlan.id).where(ProcessingPlan.is_active))
+        # Switching plans clears every account's change bookmark; put them back afterwards.
+        bookmarks = {
+            state_id: token
+            for state_id, token in session.execute(
+                select(SyncState.id, SyncState.change_page_token).where(
+                    SyncState.change_page_token.is_not(None)
+                )
+            )
+        }
         plan = ensure_default_processing_plan(
             session,
             embedding_model=LoggingProvider.model,
@@ -94,8 +104,19 @@ def queued_run(engine: Engine) -> Iterator[UUID]:
             for model, row_id in created:  # the plan first: it references the methods
                 session.execute(delete(model).where(model.id == row_id))
             if previous is not None:
+                # Two statements: one UPDATE swapping the flag could briefly leave two
+                # plans active and trip the one-active-plan constraint.
+                session.execute(update(ProcessingPlan).values(is_active=False))
                 session.execute(
-                    update(ProcessingPlan).values(is_active=ProcessingPlan.id == previous)
+                    update(ProcessingPlan)
+                    .where(ProcessingPlan.id == previous)
+                    .values(is_active=True)
+                )
+            for state_id, token in bookmarks.items():
+                session.execute(
+                    update(SyncState)
+                    .where(SyncState.id == state_id)
+                    .values(change_page_token=token)
                 )
             session.commit()
 
