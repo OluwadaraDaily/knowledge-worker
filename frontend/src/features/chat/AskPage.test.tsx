@@ -39,12 +39,14 @@ async function renderAskPage(...responses: Promise<unknown>[]) {
   const queue = [...responses]
   // The nav asks who is using the app, and an expired demo starts a new session; every
   // other request takes the next response.
-  const fetchMock = vi.fn((url: string) => {
-    if (url.endsWith('/viewer'))
-      return response({ kind: viewerKind, is_owner: true })
-    if (url.endsWith('/demo/session')) return response({}, true, 204)
-    return queue.shift()
-  })
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => unknown>(
+    (url) => {
+      if (url.endsWith('/viewer'))
+        return response({ kind: viewerKind, is_owner: true })
+      if (url.endsWith('/demo/session')) return response({}, true, 204)
+      return queue.shift()
+    },
+  )
   vi.stubGlobal('fetch', fetchMock)
   window.history.replaceState({}, '', '/ask')
   render(<App router={createAppRouter()} />)
@@ -132,6 +134,41 @@ describe('AskPage', () => {
     await waitFor(() => expect(input).not.toHaveAttribute('readonly'))
     expect(input).toHaveValue('')
     expect(input).toHaveFocus()
+  })
+
+  it('lets a demo visitor ask a sample question with one click', async () => {
+    viewerKind = 'demo'
+    const { fetchMock } = await renderAskPage(plan(), response(answered))
+
+    const card = await screen.findByRole('button', {
+      name: /What is the house espresso recipe\?/,
+    })
+    await waitFor(() => expect(card).toBeEnabled())
+    fireEvent.click(card)
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'What is the house espresso recipe?',
+      }),
+    ).toBeInTheDocument()
+    const chat = fetchMock.mock.calls.find(([url]) => url.endsWith('/chat'))
+    expect(JSON.parse(String(chat?.[1]?.body)).question).toBe(
+      'What is the house espresso recipe?',
+    )
+    // Once there is a question, the cards make way for the answer.
+    expect(
+      screen.queryByRole('heading', { name: 'Try a question' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows sample questions only in the demo', async () => {
+    viewerKind = 'google'
+    await renderAskPage(plan())
+    await screen.findByRole('textbox', { name: 'Ask a question' })
+
+    expect(
+      screen.queryByRole('heading', { name: 'Try a question' }),
+    ).not.toBeInTheDocument()
   })
 
   it('adds a new line on Shift+Enter instead of sending', async () => {
