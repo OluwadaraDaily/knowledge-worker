@@ -146,6 +146,24 @@ describe('AskPage', () => {
     expect(input).toBeDisabled()
   })
 
+  it('says when the demo has hit a limit', async () => {
+    const { input } = await renderAskPage(
+      plan(),
+      response(
+        { detail: 'The demo has answered all the questions it can for today.' },
+        false,
+        429,
+      ),
+    )
+
+    await askReady(input, 'Who founded Larkspur?')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The demo has answered all the questions it can for today.',
+    )
+    expect(input).toHaveValue('Who founded Larkspur?')
+  })
+
   it('asks the user to reconnect when Google access is gone', async () => {
     await renderAskPage(response({}, false, 401))
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
-from app.api.dependencies.viewer import Viewer, require_viewer
+from app.api.dependencies.viewer import Viewer, require_chat_viewer
 from app.api.schemas.chat import (
     ChatCitation,
     ChatRequest,
@@ -49,7 +49,7 @@ def _chat_source(source: AnswerSource) -> ChatSource:
 def chat(
     request: ChatRequest,
     session: Annotated[Session, Depends(get_session)],
-    viewer: Annotated[Viewer, Depends(require_viewer)],
+    viewer: Annotated[Viewer, Depends(require_chat_viewer)],
     llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
     embedding_provider: Annotated[
         EmbeddingProvider | None, Depends(get_optional_embedding_provider)
