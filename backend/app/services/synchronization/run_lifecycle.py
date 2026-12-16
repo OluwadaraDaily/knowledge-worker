@@ -6,11 +6,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.sync_state import SyncState
 from app.db.models.user import User
 from app.integrations.google.client import GoogleApiError
@@ -76,12 +77,29 @@ def claim_next_sync_run(session: Session) -> SyncRun | None:
             run.completed_at = now
             session.commit()
             continue
+        if run.status == RUNNING:
+            _reset_progress(session, run)
         run.status = RUNNING
         run.attempts += 1
         run.lease_expires_at = now + SYNC_LEASE
         run.started_at = now
         session.commit()
         return run
+
+
+def _reset_progress(session: Session, run: SyncRun) -> None:
+    """A reclaimed run replays from the start, so drop what the dead attempt recorded;
+    its failures would otherwise mark a clean retry partially failed."""
+    session.execute(delete(SyncRunFailure).where(SyncRunFailure.sync_run_id == run.id))
+    session.expire(run, ["failures"])
+    run.documents_discovered = 0
+    run.documents_ingested = 0
+    run.documents_indexed = 0
+    run.documents_skipped = 0
+    run.documents_deleted = 0
+    run.documents_failed = 0
+    run.files_unsupported = 0
+    run.error_message = None
 
 
 def extend_sync_lease(session: Session, run_id: UUID) -> None:

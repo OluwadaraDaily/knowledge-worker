@@ -38,16 +38,18 @@ def run_worker(
     while not should_stop():
         claimed: UUID | None = None
         stop_heartbeat = threading.Event()
+        heartbeat: threading.Thread | None = None
         try:
             with session_factory() as session:
                 run = claim_next_sync_run(session)
                 if run is not None:
                     claimed = run.id
-                    threading.Thread(
+                    heartbeat = threading.Thread(
                         target=_heartbeat,
                         args=(session_factory, run.id, stop_heartbeat, heartbeat_seconds),
                         daemon=True,
-                    ).start()
+                    )
+                    heartbeat.start()
                     _process(session, settings, provider, run)
         except SQLAlchemyError as error:
             # Database errors can echo connection details, so log the type only.
@@ -57,6 +59,9 @@ def run_worker(
             logger.exception("Sync worker hit an unexpected error")
         finally:
             stop_heartbeat.set()
+            if heartbeat is not None:
+                # A renewal still in flight would overwrite the retry backoff set next.
+                heartbeat.join()
         if claimed is not None:
             _retry_later(session_factory, claimed)
         else:

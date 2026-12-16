@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.user import User
 from app.services.synchronization.run_lifecycle import (
     GAVE_UP_MESSAGE,
@@ -99,3 +100,30 @@ def test_heartbeat_and_retry_leave_a_finished_run_alone(session: Session) -> Non
     session.refresh(run)
     assert run.status == "completed"
     assert run.lease_expires_at == lease
+
+
+def test_a_reclaimed_run_starts_over_without_the_dead_attempts_results(
+    session: Session,
+) -> None:
+    run = _queued(session, "replay@example.com")
+    claim_next_sync_run(session)
+    run.documents_discovered = 5
+    run.documents_indexed = 3
+    run.documents_failed = 1
+    session.add(
+        SyncRunFailure(
+            sync_run_id=run.id,
+            google_file_id="doc-1",
+            title="Doc",
+            stage="ingestion",
+            reason="rate_limit",
+        )
+    )
+    run.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)  # the worker died
+    session.commit()
+
+    assert claim_next_sync_run(session) == run
+
+    session.refresh(run)
+    assert (run.documents_discovered, run.documents_indexed, run.documents_failed) == (0, 0, 0)
+    assert run.failures == []

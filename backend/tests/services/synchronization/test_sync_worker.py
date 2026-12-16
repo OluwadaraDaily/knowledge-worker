@@ -154,6 +154,38 @@ def test_worker_backs_off_a_claimed_run_that_an_error_left_running(
     assert sessions[-1] is not sessions[0]
 
 
+def test_worker_waits_for_an_in_flight_heartbeat_before_backing_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = connection()
+    calls: list[str] = []
+
+    def slow_extend(_session: object, _run_id: object) -> None:
+        time.sleep(0.05)  # a renewal still writing when the sync fails
+        calls.append("extend")
+
+    def failing_sync(*_args: object) -> None:
+        time.sleep(0.03)
+        raise OperationalError("UPDATE", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: _run(conn.id))
+    monkeypatch.setattr(background, "extend_sync_lease", slow_extend)
+    monkeypatch.setattr(background, "retry_sync_run_later", lambda *_a: calls.append("retry"))
+    monkeypatch.setattr(background, "run_sync", failing_sync)
+
+    background.run_worker(
+        lambda: cast(Session, WorkerSession(conn)),
+        SETTINGS,
+        PROVIDER,
+        heartbeat_seconds=0.01,
+        should_stop=_stop_after(1),
+    )
+
+    # The backoff is written last, so no heartbeat can replace it with a full lease.
+    assert calls[-1] == "retry"
+    assert "extend" in calls
+
+
 def test_worker_cli_starts_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[object] = []
 
