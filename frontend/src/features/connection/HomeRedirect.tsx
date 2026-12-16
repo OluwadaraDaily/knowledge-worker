@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
 import { Navigate } from '@tanstack/react-router'
 
+import { useViewerQuery } from '../../shared/lib/viewer'
 import { fetchLatestRun, fetchSelectedFolders, isIndexed } from '../sources'
 import { CONNECTION_QUERY_KEY, fetchConnection } from './connection'
 
-/** `/` sends set-up users to Ask and everyone else to the guided setup. */
+/** `/` sends set-up users and demo visitors to Ask, and everyone else to the guided setup. */
 export function HomeRedirect() {
   const connection = useQuery({
     queryKey: CONNECTION_QUERY_KEY,
     queryFn: fetchConnection,
     retry: false,
   })
+  const viewer = useViewerQuery()
   const connected = connection.data?.connected === true
   const folders = useQuery({
     queryKey: ['selected-folders'],
@@ -25,7 +27,9 @@ export function HomeRedirect() {
     retry: false,
   })
 
+  if (viewer.data?.kind === 'demo') return <Navigate to="/ask" replace />
   if (
+    viewer.isPending ||
     connection.isPending ||
     (connected && (folders.isPending || latestRun.isPending))
   ) {

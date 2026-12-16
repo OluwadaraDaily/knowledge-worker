@@ -33,8 +33,13 @@ function response(body: object, ok = true, status = 200) {
 const plan = () => response({ id: 'plan-1', name: 'heading-aware / 800' })
 
 async function renderAskPage(...responses: Promise<unknown>[]) {
-  const fetchMock = vi.fn()
-  for (const next of responses) fetchMock.mockReturnValueOnce(next)
+  const queue = [...responses]
+  // The nav asks who is using the app; every other request takes the next response.
+  const fetchMock = vi.fn((url: string) =>
+    url.endsWith('/viewer')
+      ? response({ kind: 'google', is_owner: true })
+      : queue.shift(),
+  )
   vi.stubGlobal('fetch', fetchMock)
   window.history.replaceState({}, '', '/ask')
   render(<App router={createAppRouter()} />)
@@ -104,7 +109,9 @@ describe('AskPage', () => {
     fireEvent.change(input, { target: { value: 'First line' } })
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContainEqual(
+      expect.stringMatching(/\/chat$/),
+    )
   })
 
   it('keeps the question after a failure and answers on retry', async () => {

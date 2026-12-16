@@ -1,6 +1,7 @@
 import { button } from '../../../shared/ui/styles'
 import { GOOGLE_START_URL } from '../../connection'
 import { StepHeading } from '../StepHeading'
+import { TryDemo } from './TryDemo'
 
 export function ConnectStep() {
   return (
@@ -14,6 +15,7 @@ export function ConnectStep() {
           Connect Google
         </a>
       </div>
+      <TryDemo />
     </>
   )
 }

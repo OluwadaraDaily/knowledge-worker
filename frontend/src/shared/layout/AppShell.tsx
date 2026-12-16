@@ -3,6 +3,7 @@ import { Menu } from 'lucide-react'
 import { useRef } from 'react'
 
 import { ThemeToggle } from '../theme/ThemeToggle'
+import { DemoBanner } from './DemoBanner'
 import { NavDrawer } from './NavDrawer'
 import { Sidebar } from './Sidebar'
 import { iconButton } from './styles'
@@ -32,6 +33,7 @@ export function AppShell() {
         </header>
         <main className="flex-1 px-4 pb-10 md:px-8">
           <div className="mx-auto w-full max-w-3xl">
+            <DemoBanner />
             <Outlet />
           </div>
         </main>
