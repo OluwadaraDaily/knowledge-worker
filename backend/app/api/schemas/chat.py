@@ -63,4 +63,6 @@ class SavedAnswer(BaseModel):
 
 class ChatResponse(SavedAnswer):
     conversation_id: UUID
+    # What was searched when a follow-up was rewritten with the chat's context.
+    standalone_question: str | None = None
     retrieval: list[SearchResponse]
