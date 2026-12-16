@@ -39,22 +39,58 @@ class SyncAlreadyRunningError(RuntimeError):
 
 
 def fail_interrupted_sync_runs(session: Session) -> int:
-    """Mark runs left pending/running by a previous process as failed.
+    """Mark runs left running by a previous worker process as failed.
 
-    shortcut: assumes a single backend process (true for this local app); with several
-    workers, one starting up would fail another's live runs. Move to per-worker leases then.
+    Pending runs are queued work and stay pending for the worker to claim.
+    shortcut: assumes a single worker process; with several, one starting up would fail
+    another's live runs. Move to per-worker leases then.
     """
     result = session.execute(
         update(SyncRun)
-        .where(SyncRun.status.in_((PENDING, RUNNING)))
+        .where(SyncRun.status == RUNNING)
         .values(
             status=FAILED,
-            error_message="Interrupted by a server restart. Sync again.",
+            error_message="Interrupted by a worker restart. Sync again.",
             completed_at=datetime.now(UTC),
         )
     )
     session.commit()
     return cast(CursorResult[Any], result).rowcount
+
+
+def claim_next_sync_run(session: Session) -> SyncRun | None:
+    """Take the oldest queued run and mark it running; None when the queue is empty.
+
+    SKIP LOCKED lets several workers poll at once without claiming the same run.
+    """
+    run = session.scalar(
+        select(SyncRun)
+        .where(SyncRun.status == PENDING, SyncRun.google_connection_id.is_not(None))
+        .order_by(SyncRun.created_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    if run is None:
+        session.rollback()
+        return None
+    run.status = RUNNING
+    run.started_at = datetime.now(UTC)
+    session.commit()
+    return run
+
+
+def fail_claimed_sync_run(session: Session, run_id: UUID) -> None:
+    """Fail a run the worker claimed but could not finish, if it is still marked running."""
+    session.execute(
+        update(SyncRun)
+        .where(SyncRun.id == run_id, SyncRun.status == RUNNING)
+        .values(
+            status=FAILED,
+            error_message="The synchronization run could not be completed",
+            completed_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
 
 
 def find_live_sync_run(session: Session, user_id: UUID) -> SyncRun | None:
@@ -68,8 +104,13 @@ def find_live_sync_run(session: Session, user_id: UUID) -> SyncRun | None:
     )
 
 
-def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
-    """Create a pending run, refusing while another live run exists for the user."""
+def create_sync_run(
+    session: Session, user_id: UUID, google_connection_id: UUID | None = None
+) -> SyncRun:
+    """Create a pending run, refusing while another live run exists for the user.
+
+    Pass the connection to queue the run for the sync worker; without it the caller runs it.
+    """
     # Lock the user's row so only one request can check for and create an active
     # sync run at a time. The user row exists because the connection has a
     # foreign-key relationship to it.
@@ -96,6 +137,7 @@ def create_sync_run(session: Session, user_id: UUID) -> SyncRun:
 
     run = SyncRun(
         user_id=user_id,
+        google_connection_id=google_connection_id,
         status=PENDING,
         sync_type=INITIAL_SYNC,
         documents_discovered=0,

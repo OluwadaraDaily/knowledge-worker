@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,6 @@ from app.db.models.google_connection import GoogleConnection
 from app.db.models.sync_run import SyncRun
 from app.db.session import get_session
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.synchronization.background import run_sync_in_background
 from app.services.synchronization.run_lifecycle import (
     SyncAlreadyRunningError,
     create_sync_run,
@@ -33,21 +32,19 @@ def _sync_run_response(run: object) -> SyncRunResponse:
     "/sync",
     response_model=SyncRunResponse,
     status_code=202,
-    summary="Start an initial full synchronization in the background",
+    summary="Queue a synchronization for the sync worker",
 )
 def start_google_drive_sync(
-    background_tasks: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     connection: Annotated[GoogleConnection, Depends(require_google_connection)],
-    provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
+    # After the connection, so signed-out callers get 401 before any config check; refusing
+    # here when embeddings are not configured beats a run that fails in the worker.
+    _provider: Annotated[EmbeddingProvider, Depends(get_embedding_provider)],
 ) -> SyncRunResponse:
     try:
-        run = create_sync_run(session, connection.user_id)
+        run = create_sync_run(session, connection.user_id, connection.id)
     except SyncAlreadyRunningError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    # shortcut: in-process background task; a server restart interrupts the run (it is
-    # marked failed on the next start). Move to a job queue if syncs must survive restarts.
-    background_tasks.add_task(run_sync_in_background, run.id, connection.id, provider)
     return _sync_run_response(run)
 
 
