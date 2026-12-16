@@ -37,7 +37,12 @@ export function SourceCard({
       href={source.web_url}
       target="_blank"
       rel="noreferrer"
-      aria-label={`Open ${source.document_title} in Google Docs`}
+      aria-label={
+        // Demo sources link to the app's own reader, not to Google Docs.
+        source.web_url.startsWith('/')
+          ? `Read ${source.document_title} in a new tab`
+          : `Open ${source.document_title} in Google Docs`
+      }
       className={`${cardClass} transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent`}
     >
       {body}

@@ -96,6 +96,9 @@ describe('SetupPage', () => {
     expect(
       await screen.findByRole('complementary', { name: 'Demo' }),
     ).toHaveTextContent('You’re trying the demo.')
+    const read = screen.getByRole('link', { name: 'Read the documents' })
+    expect(read).toHaveAttribute('href', '/demo/documents')
+    expect(read).toHaveAttribute('target', '_blank')
     const nav = screen.getAllByRole('navigation', { name: 'Main' })[0]
     expect(nav).toHaveTextContent('Ask')
     expect(nav).not.toHaveTextContent('Sources')

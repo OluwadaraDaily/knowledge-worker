@@ -24,6 +24,8 @@ DEMO_EMAIL = "demo@demo.invalid"
 SAMPLE_DOCS_DIR = REPO_ROOT / "docs" / "examples" / "sample-docs"
 # Prefixes the file name in google_file_id, so a sample doc can never clash with a Drive id.
 SAMPLE_FILE_PREFIX = "sample:"
+# The app page that shows one sample doc; its last segment is the file name.
+DEMO_DOCUMENTS_PATH = "/demo/documents/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +74,8 @@ def seed_demo(
                 parents=(),
                 created_at=None,
                 modified_at=None,
-                web_url=None,
+                # Relative, so source links open the app's own reader on whatever host serves it.
+                web_url=DEMO_DOCUMENTS_PATH + path.stem,
             ),
             text,
         )

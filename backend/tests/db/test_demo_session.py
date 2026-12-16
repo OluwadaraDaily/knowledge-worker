@@ -9,6 +9,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_optional_embedding_provider
@@ -20,11 +21,12 @@ from app.api.routes.evaluations import evaluations_router
 from app.api.routes.google_drive import google_drive_router
 from app.api.routes.search import search_router
 from app.core.config import get_settings
+from app.db.models.document import Document
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
 from app.main import create_app
 from app.services.demo.seeding import seed_demo
-from app.services.demo.sessions import DEMO_COOKIE
+from app.services.demo.sessions import DEMO_COOKIE, demo_user_id
 from tests.db.test_demo_seed import SETTINGS, CountingProvider
 
 KEY = Fernet.generate_key()
@@ -173,3 +175,50 @@ def test_viewer_says_google_and_whether_it_is_the_owner(
     client.app.dependency_overrides[get_optional_google_connection] = lambda: signed_in  # type: ignore[attr-defined]
 
     assert client.get("/api/v1/viewer").json() == {"kind": "google", "is_owner": is_owner}
+
+
+def test_a_demo_visitor_lists_and_reads_the_sample_documents(
+    seeded: None, app_for: tuple[TestClient, RecordingLLM]
+) -> None:
+    client, _ = app_for
+    client.post("/api/v1/demo/session")
+
+    listed = client.get("/api/v1/demo/documents")
+    history = client.get("/api/v1/demo/documents/01-company-history")
+    missing = client.get("/api/v1/demo/documents/not-a-doc")
+
+    assert listed.status_code == 200
+    assert [document["slug"] for document in listed.json()] == [
+        "01-company-history",
+        "02-refund-policy",
+        "03-q3-2026-planning",
+        "04-barista-onboarding",
+    ]
+    assert history.json()["title"] == "Larkspur Coffee Roasters: Company history"
+    assert "Amara Osei" in history.json()["content"]
+    assert missing.status_code == 404
+
+
+def test_the_sample_documents_are_only_for_the_demo(
+    seeded: None, app_for: tuple[TestClient, RecordingLLM]
+) -> None:
+    client, _ = app_for
+
+    signed_out = client.get("/api/v1/demo/documents")
+    signed_in = SimpleNamespace(user_id=uuid4(), email="owner@example.com")
+    client.app.dependency_overrides[get_optional_google_connection] = lambda: signed_in  # type: ignore[attr-defined]
+    google = client.get("/api/v1/demo/documents/01-company-history")
+
+    assert signed_out.status_code == 401
+    assert google.status_code == 403
+
+
+def test_demo_sources_link_to_the_reader(seeded: None, session: Session) -> None:
+    urls = session.scalars(
+        select(Document.web_url)
+        .where(Document.user_id == demo_user_id(session))
+        .order_by(Document.google_file_id)
+    ).all()
+
+    assert urls[0] == "/demo/documents/01-company-history"
+    assert len(urls) == 4
