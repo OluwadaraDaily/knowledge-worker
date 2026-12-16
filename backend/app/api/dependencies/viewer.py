@@ -11,8 +11,9 @@ from app.api.dependencies.google import get_optional_google_connection
 from app.core.config import get_settings
 from app.db.models.google_connection import GoogleConnection
 from app.db.session import get_session
+from app.services.conversations.store import Owner
 from app.services.demo.limits import DemoChatLimiter
-from app.services.demo.sessions import DEMO_COOKIE, demo_session_valid, demo_user_id
+from app.services.demo.sessions import DEMO_COOKIE, demo_session_id, demo_user_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +22,13 @@ class Viewer:
 
     user_id: UUID
     demo: bool
+    # Set for demo visitors: they share the demo user, so their own data is keyed by this.
+    demo_session: str | None = None
+
+    @property
+    def owner(self) -> Owner:
+        """Who saved chats belong to: the user, or for the demo, this visitor's session."""
+        return Owner(user_id=self.user_id, demo_session=self.demo_session)
 
 
 def get_optional_viewer(
@@ -31,10 +39,11 @@ def get_optional_viewer(
     """A Google sign-in wins over a demo cookie; None when there is neither."""
     if connection is not None:
         return Viewer(user_id=connection.user_id, demo=False)
-    if demo_session and demo_session_valid(demo_session, get_settings()):
+    session_id = demo_session_id(demo_session, get_settings()) if demo_session else None
+    if session_id is not None:
         user_id = demo_user_id(session)
         if user_id is not None:
-            return Viewer(user_id=user_id, demo=True)
+            return Viewer(user_id=user_id, demo=True, demo_session=session_id)
     return None
 
 

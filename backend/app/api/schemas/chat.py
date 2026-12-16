@@ -25,6 +25,8 @@ class ChatRequest(BaseModel):
     processing_plan_id: UUID
     top_k: int = Field(default=10, ge=1, le=100)
     filters: ChatFilters | None = None
+    # The saved chat to add this question to; a new chat starts when it's missing.
+    conversation_id: UUID | None = None
 
     @field_validator("question")
     @classmethod
@@ -49,10 +51,16 @@ class ChatCitation(BaseModel):
     sources: list[ChatSource]
 
 
-class ChatResponse(BaseModel):
+class SavedAnswer(BaseModel):
+    """An answer as a saved chat keeps it."""
+
     status: Literal["answered", "insufficient_evidence"]
     answer: str
     strategy: QueryStrategy
     citations: list[ChatCitation]
     sources: list[ChatSource]
+
+
+class ChatResponse(SavedAnswer):
+    conversation_id: UUID
     retrieval: list[SearchResponse]

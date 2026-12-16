@@ -24,13 +24,16 @@ def new_demo_session(settings: Settings) -> str:
     return encrypt_credential(_PREFIX + uuid4().hex, settings)
 
 
-def demo_session_valid(token: str, settings: Settings) -> bool:
-    """True for a demo cookie this server signed less than DEMO_SESSION_SECONDS ago."""
+def demo_session_id(token: str, settings: Settings) -> str | None:
+    """The id inside a demo cookie this server signed less than DEMO_SESSION_SECONDS ago.
+
+    None for any other token. The id tells demo visitors apart, since they share one user.
+    """
     try:
         payload = decrypt_credential(token, settings, ttl=DEMO_SESSION_SECONDS)
     except CredentialEncryptionError:
-        return False
-    return payload.startswith(_PREFIX)
+        return None
+    return payload.removeprefix(_PREFIX) if payload.startswith(_PREFIX) else None
 
 
 def demo_user_id(session: Session) -> UUID | None:

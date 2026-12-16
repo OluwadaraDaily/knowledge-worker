@@ -29,6 +29,31 @@ from app.services.retrieval import question_retrieval
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult
 
 
+class SavedChats:
+    """Records what the chat route saves, in place of the database store."""
+
+    def __init__(self) -> None:
+        self.conversation = SimpleNamespace(id=uuid4())
+        self.turns: list[tuple[str, dict[str, object]]] = []
+
+    def start(self, *_args: object) -> SimpleNamespace:
+        return self.conversation
+
+    def add(
+        self, _session: object, _chat: object, question: str, answer: dict[str, object]
+    ) -> None:
+        self.turns.append((question, answer))
+
+
+@pytest.fixture(autouse=True)
+def saved_chats(monkeypatch: pytest.MonkeyPatch) -> SavedChats:
+    # These tests use a fake session; saving is covered against Postgres in tests/db.
+    saved = SavedChats()
+    monkeypatch.setattr(chat_module, "start_conversation", saved.start)
+    monkeypatch.setattr(chat_module, "add_turn", saved.add)
+    return saved
+
+
 class ChatSession:
     def __init__(self, processing_plan: ProcessingPlan) -> None:
         self.processing_plan = processing_plan
@@ -122,7 +147,7 @@ def _result(chunk_id: UUID, document_id: UUID) -> NormalizedRetrievalResult:
 
 
 def test_chat_returns_grounded_answer_with_retrieval_and_sources(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, saved_chats: SavedChats
 ) -> None:
     config = _config()
     connection = _connection()
@@ -160,6 +185,11 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
     payload = result_response.json()
     assert payload["status"] == "answered"
     assert payload["strategy"] == "hybrid"
+    assert payload["conversation_id"] == str(saved_chats.conversation.id)
+    [(saved_question, saved_answer)] = saved_chats.turns
+    assert saved_question == "What did the study find?"
+    assert saved_answer["answer"] == "The study found an improvement."
+    assert "retrieval" not in saved_answer
     assert payload["retrieval"][0]["chunk_id"] == str(chunk_id)
     assert payload["citations"][0]["sources"][0]["document_id"] == str(document_id)
     assert payload["citations"][0]["sources"][0]["document_title"] == "Research"
