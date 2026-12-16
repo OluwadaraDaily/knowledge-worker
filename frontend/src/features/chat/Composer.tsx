@@ -50,7 +50,8 @@ export function Composer({
   return (
     <form
       onSubmit={submit}
-      className="rounded-xl border border-border bg-surface p-2 shadow-sm transition-colors duration-150 focus-within:border-accent"
+      aria-busy={busy}
+      className={`rounded-xl border border-border bg-surface p-2 shadow-sm transition-[border-color,opacity] duration-150 focus-within:border-accent ${busy ? 'opacity-60' : ''}`}
     >
       <label htmlFor="question" className="sr-only">
         Ask a question
@@ -62,11 +63,13 @@ export function Composer({
         rows={1}
         value={value}
         maxLength={MAX_LENGTH}
-        placeholder={placeholder}
+        placeholder={busy ? 'Answering…' : placeholder}
         disabled={disabled}
+        // Read-only rather than disabled while answering, so focus stays for the next question.
+        readOnly={busy}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={handleKeyDown}
-        className="block max-h-48 w-full resize-none border-0 bg-transparent px-2 pt-1.5 font-sans text-base leading-6 text-text outline-none placeholder:text-subtle disabled:cursor-not-allowed"
+        className="block max-h-48 w-full resize-none border-0 bg-transparent px-2 pt-1.5 font-sans text-base leading-6 text-text outline-none placeholder:text-subtle read-only:cursor-wait disabled:cursor-not-allowed"
       />
       <div className="flex items-center justify-between gap-3 pl-2">
         <span className="text-xs text-subtle">

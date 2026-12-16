@@ -44,6 +44,8 @@ export function useAsk() {
   async function ask(text: string) {
     if (plan.status !== 'ready') return
     setAskedQuestion(text)
+    // The question now shows above, so the box empties at once.
+    setQuestion('')
     setAnswer({ status: 'loading' })
     try {
       const response = await renewingDemo(
@@ -52,9 +54,9 @@ export function useAsk() {
           void queryClient.invalidateQueries({ queryKey: VIEWER_QUERY_KEY }),
       )
       setAnswer({ status: 'answered', response })
-      // Cleared only on success; after a failure the text stays for a retry.
-      setQuestion('')
     } catch (error) {
+      // Back in the box, so it can be edited or sent again.
+      setQuestion(text)
       setAnswer({
         status: 'error',
         message: error instanceof Error ? error.message : DEFAULT_ERROR,
