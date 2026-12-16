@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -18,6 +19,7 @@ from app.db.models.user import User
 from app.db.session import get_session
 from app.main import create_app
 from app.services.conversations.store import (
+    DEMO_CHATS_KEPT_FOR,
     MAX_CONVERSATIONS,
     Owner,
     list_conversations,
@@ -151,3 +153,23 @@ def test_only_the_most_recent_chats_are_kept(session: Session) -> None:
     assert len(titles) == MAX_CONVERSATIONS
     assert titles[0] == f"Chat {MAX_CONVERSATIONS}"
     assert first.title not in titles
+
+
+def test_a_new_chat_clears_demo_chats_left_for_a_day(session: Session) -> None:
+    demo = User(email="demo-owner@example.com")
+    account = User(email="account@example.com")
+    session.add_all([demo, account])
+    session.commit()
+    stale = start_conversation(session, Owner(demo.id, "expired-session"), "Old demo chat")
+    recent = start_conversation(session, Owner(demo.id, "other-session"), "Recent demo chat")
+    old_account_chat = start_conversation(session, Owner(account.id), "Old account chat")
+    long_ago = datetime.now(UTC) - DEMO_CHATS_KEPT_FOR * 2
+    stale.updated_at = long_ago
+    old_account_chat.updated_at = long_ago
+    session.commit()
+
+    start_conversation(session, Owner(demo.id, "new-session"), "New demo chat")
+
+    titles = set(session.scalars(select(Conversation.title)))
+    assert "Old demo chat" not in titles
+    assert {recent.title, "Old account chat", "New demo chat"} <= titles

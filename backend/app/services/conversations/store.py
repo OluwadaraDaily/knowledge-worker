@@ -1,7 +1,7 @@
 """Saved chats: who owns them, their turns, and keeping only the most recent."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.db.models.conversation import Conversation, ConversationTurn
 
 MAX_CONVERSATIONS = 20
+# A demo session lasts an hour and is never resumed, so its chats can go after a day.
+DEMO_CHATS_KEPT_FOR = timedelta(days=1)
 TITLE_LENGTH = 200
 
 
@@ -70,6 +72,13 @@ def start_conversation(session: Session, owner: Owner, first_question: str) -> C
     session.execute(
         delete(Conversation).where(
             _owned_by(owner), Conversation.id.not_in([chat.id for chat in kept])
+        )
+    )
+    # Expired demo sessions never start another chat, so the limit above never reaches them.
+    session.execute(
+        delete(Conversation).where(
+            Conversation.demo_session.is_not(None),
+            Conversation.updated_at < datetime.now(UTC) - DEMO_CHATS_KEPT_FOR,
         )
     )
     return conversation
