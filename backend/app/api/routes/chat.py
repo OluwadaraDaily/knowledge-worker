@@ -21,9 +21,11 @@ from app.api.schemas.search import search_response
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.session import get_session
 from app.integrations.openai.client import OpenAIError
+from app.services.conversations.rewriting import standalone_question
 from app.services.conversations.store import (
     add_turn,
     find_conversation,
+    list_turns,
     start_conversation,
 )
 from app.services.document_processing.embeddings import EmbeddingProvider
@@ -73,11 +75,15 @@ def chat(
             conversation = find_conversation(session, viewer.owner, request.conversation_id)
             if conversation is None:
                 raise HTTPException(status_code=404, detail="That chat was not found")
+        turns = list_turns(session, conversation) if conversation is not None else []
+        history = [(turn.question, str(turn.answer["answer"])) for turn in turns]
+        # Search and answer the follow-up as a standalone question; the chat keeps it as typed.
+        question = standalone_question(llm_provider, request.question, history)
         started = time.perf_counter()
         strategy, retrieval = retrieve_for_question(
             session,
             viewer.user_id,
-            request.question,
+            question,
             processing_plan,
             embedding_provider,
             top_k=request.top_k,
@@ -91,7 +97,7 @@ def chat(
         )
         contexts = tuple(grounded_context(result) for result in retrieval)
         started = time.perf_counter()
-        answer = GroundedAnswerService(llm_provider).answer(request.question, contexts)
+        answer = GroundedAnswerService(llm_provider).answer(question, contexts)
         logger.info(
             "Answer status=%s with %d citations from %d sources in %.0fms",
             answer.status,
@@ -152,5 +158,6 @@ def chat(
     return ChatResponse(
         **saved.model_dump(),
         conversation_id=conversation.id,
+        standalone_question=question if question != request.question else None,
         retrieval=[search_response(result) for result in retrieval],
     )

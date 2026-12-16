@@ -26,6 +26,7 @@ from app.services.conversations.store import (
     start_conversation,
 )
 from app.services.demo.seeding import seed_demo
+from app.services.generation import LLMMessage
 from tests.db.test_demo_seed import SETTINGS, CountingProvider
 
 MakeClient = Callable[..., TestClient]
@@ -35,9 +36,15 @@ class AnsweringLLM:
     model = "test-llm"
     fail = False
 
-    def complete(self, _messages: object) -> str:
+    def __init__(self) -> None:
+        self.answered: list[str] = []
+
+    def complete(self, messages: tuple[LLMMessage, ...]) -> str:
         if self.fail:
             raise RuntimeError("model down")
+        if messages[0].content.startswith("You rewrite"):
+            return json.dumps({"question": "When was Larkspur founded?"})
+        self.answered.append(messages[-1].content)
         return json.dumps({"answer": "Larkspur was founded in 2015.", "citations": []})
 
 
@@ -173,3 +180,18 @@ def test_a_new_chat_clears_demo_chats_left_for_a_day(session: Session) -> None:
     titles = set(session.scalars(select(Conversation.title)))
     assert "Old demo chat" not in titles
     assert {recent.title, "Old account chat", "New demo chat"} <= titles
+
+
+def test_a_follow_up_is_searched_with_the_chat_context(
+    make_client: MakeClient, llm: AnsweringLLM
+) -> None:
+    visitor = make_client()
+
+    first = _ask(visitor, "Who founded Larkspur?")
+    follow_up = _ask(visitor, "And when?", first["conversation_id"])
+
+    assert first["standalone_question"] is None
+    assert follow_up["standalone_question"] == "When was Larkspur founded?"
+    assert "When was Larkspur founded?" in llm.answered[-1]
+    opened = visitor.get(f"/api/v1/conversations/{first['conversation_id']}").json()
+    assert [turn["question"] for turn in opened["turns"]] == ["Who founded Larkspur?", "And when?"]
