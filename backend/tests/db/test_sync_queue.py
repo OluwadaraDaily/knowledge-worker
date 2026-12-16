@@ -4,12 +4,14 @@ from sqlalchemy.orm import Session
 
 from app.db.models.google_connection import GoogleConnection
 from app.db.models.sync_run import SyncRun
+from app.db.models.sync_run_failure import SyncRunFailure
 from app.db.models.user import User
 from app.services.synchronization.run_lifecycle import (
+    GAVE_UP_MESSAGE,
     claim_next_sync_run,
     create_sync_run,
-    fail_claimed_sync_run,
-    fail_interrupted_sync_runs,
+    extend_sync_lease,
+    retry_sync_run_later,
 )
 
 
@@ -23,56 +25,105 @@ def _connection(session: Session, email: str) -> GoogleConnection:
     return connection
 
 
+def _queued(session: Session, email: str) -> SyncRun:
+    connection = _connection(session, email)
+    return create_sync_run(session, connection.user_id, connection.id)
+
+
 def test_worker_claims_the_oldest_queued_run_and_skips_inline_runs(session: Session) -> None:
-    first = _connection(session, "first@example.com")
-    second = _connection(session, "second@example.com")
-    inline = _connection(session, "cli@example.com")
-    newer = create_sync_run(session, second.user_id, second.id)
-    older = create_sync_run(session, first.user_id, first.id)
+    newer = _queued(session, "second@example.com")
+    older = _queued(session, "first@example.com")
     older.created_at = datetime.now(UTC) - timedelta(minutes=1)
+    inline = _connection(session, "cli@example.com")
     cli_run = create_sync_run(session, inline.user_id)  # a CLI run, run by its caller
     session.commit()
 
     claimed = [claim_next_sync_run(session), claim_next_sync_run(session)]
 
     assert claimed == [older, newer]
-    assert all(run.status == "running" and run.started_at for run in (older, newer))
+    for run in (older, newer):
+        assert run.status == "running"
+        assert run.attempts == 1
+        assert run.lease_expires_at is not None
+        assert run.lease_expires_at > datetime.now(UTC)
     assert claim_next_sync_run(session) is None
     session.refresh(cli_run)
     assert cli_run.status == "pending"
 
 
-def test_worker_restart_fails_running_runs_but_keeps_the_queue(session: Session) -> None:
-    busy = _connection(session, "busy@example.com")
-    queued = _connection(session, "queued@example.com")
-    running = create_sync_run(session, busy.user_id, busy.id)
+def test_a_run_whose_lease_lapsed_is_claimed_again_until_the_cap(session: Session) -> None:
+    run = _queued(session, "crashy@example.com")
     claim_next_sync_run(session)
-    pending = create_sync_run(session, queued.user_id, queued.id)
+    assert claim_next_sync_run(session) is None  # its worker still holds the lease
 
-    fail_interrupted_sync_runs(session)
+    for attempt in (2, 3):
+        run.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)  # the worker died
+        session.commit()
+        assert claim_next_sync_run(session) == run
+        assert run.attempts == attempt
 
-    session.refresh(running)
-    session.refresh(pending)
-    assert running.status == "failed"
-    assert running.error_message == "Interrupted by a worker restart. Sync again."
-    assert pending.status == "pending"
-    assert isinstance(claim_next_sync_run(session), SyncRun)
+    run.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+    assert claim_next_sync_run(session) is None
+    session.refresh(run)
+    assert run.status == "failed"
+    assert run.error_message == GAVE_UP_MESSAGE
 
 
-def test_releasing_a_claimed_run_fails_it_only_while_running(session: Session) -> None:
-    stuck = _connection(session, "stuck@example.com")
-    done = _connection(session, "done@example.com")
-    stuck_run = create_sync_run(session, stuck.user_id, stuck.id)
-    done_run = create_sync_run(session, done.user_id, done.id)
+def test_heartbeat_extends_the_lease_and_retry_backs_off(session: Session) -> None:
+    run = _queued(session, "steady@example.com")
     claim_next_sync_run(session)
-    claim_next_sync_run(session)
-    done_run.status = "completed"
+    run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=5)
     session.commit()
 
-    fail_claimed_sync_run(session, stuck_run.id)
-    fail_claimed_sync_run(session, done_run.id)
+    extend_sync_lease(session, run.id)
+    session.refresh(run)
+    assert run.lease_expires_at is not None
+    assert run.lease_expires_at > datetime.now(UTC) + timedelta(seconds=90)
 
-    session.refresh(stuck_run)
-    session.refresh(done_run)
-    assert stuck_run.status == "failed"
-    assert done_run.status == "completed"
+    retry_sync_run_later(session, run.id)
+    session.refresh(run)
+    assert run.status == "running"
+    assert run.lease_expires_at < datetime.now(UTC) + timedelta(seconds=31)
+
+
+def test_heartbeat_and_retry_leave_a_finished_run_alone(session: Session) -> None:
+    run = _queued(session, "done@example.com")
+    claim_next_sync_run(session)
+    run.status = "completed"
+    lease = run.lease_expires_at
+    session.commit()
+
+    extend_sync_lease(session, run.id)
+    retry_sync_run_later(session, run.id)
+
+    session.refresh(run)
+    assert run.status == "completed"
+    assert run.lease_expires_at == lease
+
+
+def test_a_reclaimed_run_starts_over_without_the_dead_attempts_results(
+    session: Session,
+) -> None:
+    run = _queued(session, "replay@example.com")
+    claim_next_sync_run(session)
+    run.documents_discovered = 5
+    run.documents_indexed = 3
+    run.documents_failed = 1
+    session.add(
+        SyncRunFailure(
+            sync_run_id=run.id,
+            google_file_id="doc-1",
+            title="Doc",
+            stage="ingestion",
+            reason="rate_limit",
+        )
+    )
+    run.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)  # the worker died
+    session.commit()
+
+    assert claim_next_sync_run(session) == run
+
+    session.refresh(run)
+    assert (run.documents_discovered, run.documents_indexed, run.documents_failed) == (0, 0, 0)
+    assert run.failures == []

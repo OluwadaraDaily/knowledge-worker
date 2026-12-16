@@ -1,5 +1,6 @@
 import io
 import logging
+import time
 from typing import Any, cast
 from uuid import uuid4
 
@@ -39,21 +40,46 @@ def _stop_after(polls: int) -> Any:
     return lambda: next(calls) == polls
 
 
-def test_worker_runs_the_claimed_run_with_its_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    conn = connection()
-    run = SyncRun(id=uuid4(), user_id=conn.user_id, google_connection_id=conn.id, status="running")
-    processed: list[object] = []
-    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: run)
+def _run(conn_id: object = None) -> SyncRun:
+    return SyncRun(id=uuid4(), user_id=uuid4(), google_connection_id=conn_id, status="running")
+
+
+def _quiet_lifecycle(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
+    calls: list[tuple[str, object]] = []
     monkeypatch.setattr(
-        background, "run_sync", lambda _s, _settings, c, _p, r: processed.append((c, r))
+        background, "extend_sync_lease", lambda _s, run_id: calls.append(("extend", run_id))
+    )
+    monkeypatch.setattr(
+        background, "retry_sync_run_later", lambda s, run_id: calls.append(("retry", s))
+    )
+    return calls
+
+
+def test_worker_runs_the_claimed_run_and_renews_its_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = connection()
+    run = _run(conn.id)
+    processed: list[object] = []
+    calls = _quiet_lifecycle(monkeypatch)
+    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: run)
+
+    def slow_sync(_s: object, _settings: object, c: object, _p: object, r: object) -> None:
+        time.sleep(0.2)  # long enough for several heartbeats
+        processed.append((c, r))
+
+    monkeypatch.setattr(background, "run_sync", slow_sync)
+
+    background.run_worker(
+        lambda: cast(Session, WorkerSession(conn)),
+        SETTINGS,
+        PROVIDER,
+        heartbeat_seconds=0.02,
+        should_stop=_stop_after(1),
     )
 
-    worked = background.process_next_sync_run(
-        cast(Session, WorkerSession(conn)), SETTINGS, PROVIDER
-    )
-
-    assert worked is True
     assert processed == [(conn, run)]
+    assert ("extend", run.id) in calls
 
 
 def test_worker_sleeps_when_the_queue_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -104,12 +130,11 @@ def test_worker_survives_database_and_unexpected_errors(
     assert "secret" not in caplog.text
 
 
-def test_worker_fails_a_claimed_run_that_an_error_left_running(
+def test_worker_backs_off_a_claimed_run_that_an_error_left_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = SyncRun(id=uuid4(), user_id=uuid4(), google_connection_id=uuid4(), status="running")
+    run = _run(uuid4())
     sessions: list[WorkerSession] = []
-    released: list[tuple[object, object]] = []
 
     class BrokenSession(WorkerSession):
         def get(self, _model: type, _id: object) -> object:
@@ -119,25 +144,49 @@ def test_worker_fails_a_claimed_run_that_an_error_left_running(
         sessions.append(BrokenSession() if not sessions else WorkerSession())
         return cast(Session, sessions[-1])
 
+    calls = _quiet_lifecycle(monkeypatch)
     monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: run)
-    monkeypatch.setattr(
-        background,
-        "fail_claimed_sync_run",
-        lambda session, run_id: released.append((session, run_id)),
-    )
 
-    background.run_worker(
-        factory, SETTINGS, PROVIDER, should_stop=_stop_after(1), sleep=lambda _s: None
-    )
+    background.run_worker(factory, SETTINGS, PROVIDER, should_stop=_stop_after(1))
 
-    # Released through a fresh session, since the error may have broken the first one.
-    assert released == [(sessions[1], run.id)]
+    # Rescheduled through a fresh session, since the error may have broken the first one.
+    assert ("retry", sessions[-1]) in calls
+    assert sessions[-1] is not sessions[0]
 
 
-def test_worker_cli_recovers_interrupted_runs_then_starts_the_loop(
+def test_worker_waits_for_an_in_flight_heartbeat_before_backing_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(sync_worker, "fail_interrupted_sync_runs", lambda _session: 2)
+    conn = connection()
+    calls: list[str] = []
+
+    def slow_extend(_session: object, _run_id: object) -> None:
+        time.sleep(0.05)  # a renewal still writing when the sync fails
+        calls.append("extend")
+
+    def failing_sync(*_args: object) -> None:
+        time.sleep(0.03)
+        raise OperationalError("UPDATE", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(background, "claim_next_sync_run", lambda _session: _run(conn.id))
+    monkeypatch.setattr(background, "extend_sync_lease", slow_extend)
+    monkeypatch.setattr(background, "retry_sync_run_later", lambda *_a: calls.append("retry"))
+    monkeypatch.setattr(background, "run_sync", failing_sync)
+
+    background.run_worker(
+        lambda: cast(Session, WorkerSession(conn)),
+        SETTINGS,
+        PROVIDER,
+        heartbeat_seconds=0.01,
+        should_stop=_stop_after(1),
+    )
+
+    # The backoff is written last, so no heartbeat can replace it with a full lease.
+    assert calls[-1] == "retry"
+    assert "extend" in calls
+
+
+def test_worker_cli_starts_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[object] = []
 
     code = sync_worker.main(
@@ -150,29 +199,13 @@ def test_worker_cli_recovers_interrupted_runs_then_starts_the_loop(
     assert len(started) == 1
 
 
-def test_worker_cli_refuses_to_start_without_embeddings_or_a_database(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_worker_cli_refuses_to_start_without_embeddings() -> None:
     def no_provider() -> EmbeddingProvider:
         raise HTTPException(status_code=503)
 
-    def no_database(_session: object) -> int:
-        raise OperationalError("SELECT", {}, Exception("password=secret"))
-
     started: list[object] = []
     stderr = io.StringIO()
+
     assert sync_worker.main(provider_factory=no_provider, worker=started.append, stderr=stderr) == 1
     assert "OPENAI_API_KEY" in stderr.getvalue()
-
-    monkeypatch.setattr(sync_worker, "fail_interrupted_sync_runs", no_database)
-    stderr = io.StringIO()
-    code = sync_worker.main(
-        session_factory=lambda: cast(Session, WorkerSession()),
-        provider_factory=lambda: PROVIDER,
-        worker=started.append,
-        stderr=stderr,
-    )
-    assert code == 1
-    assert "database is unavailable" in stderr.getvalue()
-    assert "secret" not in stderr.getvalue()
     assert started == []

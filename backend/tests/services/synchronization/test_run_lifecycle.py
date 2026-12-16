@@ -10,7 +10,6 @@ from app.services.synchronization.run_lifecycle import (
     FAILED,
     SyncAlreadyRunningError,
     create_sync_run,
-    fail_interrupted_sync_runs,
 )
 from tests.services.synchronization.fakes import FakeSession
 
@@ -56,17 +55,4 @@ def test_new_sync_run_replaces_a_run_interrupted_by_a_restart() -> None:
     assert stale_run.status == FAILED
     assert stale_run.error_message == "The synchronization run was interrupted"
     assert run.status == "pending"
-    assert session.commits == 1
-
-
-def test_worker_startup_fails_only_runs_left_running_by_a_previous_worker() -> None:
-    session = FakeSession([])
-    session.rows_deleted = 2  # rowcount of the UPDATE
-
-    assert fail_interrupted_sync_runs(cast(Session, session)) == 2
-
-    [statement] = session.executed
-    assert statement.startswith("UPDATE sync_runs SET status")
-    # Queued (pending) runs are left for the worker to claim.
-    assert session.parameters[0]["status_1"] == "running"
     assert session.commits == 1

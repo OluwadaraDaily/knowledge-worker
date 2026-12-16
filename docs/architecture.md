@@ -71,7 +71,7 @@ Several processing plans can index the same Docs side by side. Each plan has its
 
 ## Sync
 
-The API queues a sync as a pending `sync_runs` row, and the sync worker (`make dev-worker`, `app/cli/sync_worker.py`) claims it with `FOR UPDATE SKIP LOCKED` and runs it. Only one sync can run per user at a time. API restarts don't touch queued runs; runs left running by a worker restart are marked failed when the worker starts again.
+The API queues a sync as a pending `sync_runs` row, and the sync worker (`make dev-worker`, `app/cli/sync_worker.py`) claims it with `FOR UPDATE SKIP LOCKED` and runs it. Only one sync can run per user at a time. While it runs, the worker renews a 2-minute lease every 30 seconds. If the worker dies, the lease lapses and the run is claimed again; if the sync hits an error the worker can't record, it retries after 30s, then 60s. A run fails after 3 attempts. Re-running is safe: unchanged Docs are skipped by hash, and the change bookmark only moves when a sync completes.
 
 ```mermaid
 flowchart TD
