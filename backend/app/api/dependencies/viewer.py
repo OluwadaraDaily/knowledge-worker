@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Cookie, Depends, HTTPException, Request
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.google import get_optional_google_connection
@@ -45,6 +46,8 @@ def require_viewer(
     return viewer
 
 
+DEMO_UNAVAILABLE = "The demo is not available right now"
+
 LIMIT_MESSAGES = {
     "address": "You've asked a lot of demo questions this hour. Try again later.",
     "day": "The demo has answered all the questions it can for today. Try again tomorrow.",
@@ -59,13 +62,18 @@ def get_demo_chat_limiter() -> DemoChatLimiter:
 
 def require_chat_viewer(
     request: Request,
+    session: Annotated[Session, Depends(get_session)],
     viewer: Annotated[Viewer, Depends(require_viewer)],
     limiter: Annotated[DemoChatLimiter, Depends(get_demo_chat_limiter)],
 ) -> Viewer:
     """require_viewer plus the demo caps; signed-in accounts are not capped."""
     if viewer.demo:
         # Behind a proxy this is the proxy's address unless uvicorn runs with --proxy-headers.
-        hit = limiter.take(request.client.host if request.client else "unknown")
+        try:
+            hit = limiter.take(session, request.client.host if request.client else "unknown")
+        except SQLAlchemyError as error:
+            # Without the count the cap can't be enforced, so refuse rather than spend.
+            raise HTTPException(status_code=503, detail=DEMO_UNAVAILABLE) from error
         if hit is not None:
             raise HTTPException(status_code=429, detail=LIMIT_MESSAGES[hit])
     return viewer

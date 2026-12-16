@@ -1,6 +1,7 @@
 from .base import Base
 from .chunk import Chunk
 from .chunking_method import ChunkingMethod
+from .demo_chat_usage import DemoChatUsage
 from .document import Document
 from .document_chunk_set import DocumentChunkSet
 from .document_content import DocumentContent
@@ -19,6 +20,7 @@ __all__ = [
     "Base",
     "Chunk",
     "ChunkingMethod",
+    "DemoChatUsage",
     "Document",
     "DocumentChunkSet",
     "DocumentContent",

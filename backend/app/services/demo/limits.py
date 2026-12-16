@@ -1,22 +1,26 @@
 """Caps on demo chats, so visitors on the owner's OpenAI key can only cost so much."""
 
 import time
-from collections import deque
 from collections.abc import Callable
-from datetime import UTC, date, datetime
-from threading import Lock
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-HOUR_SECONDS = 60 * 60
+from sqlalchemy import delete
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.db.models.demo_chat_usage import DemoChatUsage
 
 DemoLimit = Literal["address", "day"]
 
+# Rows this far past their window are deleted when a new day's row is made.
+_KEEP_ENDED_WINDOWS = timedelta(days=1)
+
 
 class DemoChatLimiter:
-    """Allows a set number of chats per address per hour, and per UTC day across all visitors.
+    """Allows a set number of chats per address per clock hour, and per UTC day overall.
 
-    shortcut: counts live in this process, so they reset on restart and are per instance;
-    move them to Postgres or Redis before running more than one backend instance.
+    Counts live in Postgres, so they survive restarts and are shared by every instance.
     """
 
     def __init__(
@@ -28,31 +32,53 @@ class DemoChatLimiter:
         self._per_address_per_hour = per_address_per_hour
         self._per_day = per_day
         self._clock = clock
-        self._lock = Lock()
-        self._recent: dict[str, deque[float]] = {}
-        self._day: date | None = None
-        self._today = 0
 
-    def take(self, address: str) -> DemoLimit | None:
+    def take(self, session: Session, address: str) -> DemoLimit | None:
         """Count one chat for the address; returns the limit it hit instead, counting nothing."""
-        now = self._clock()
-        today = datetime.fromtimestamp(now, UTC).date()
-        with self._lock:
-            if today != self._day:
-                # A new day: the daily count resets, and addresses idle for an hour are dropped.
-                self._day, self._today = today, 0
-                self._recent = {
-                    key: times
-                    for key, times in self._recent.items()
-                    if times[-1] > now - HOUR_SECONDS
-                }
-            if self._today >= self._per_day:
+        now = datetime.fromtimestamp(self._clock(), UTC)
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        day = hour.replace(hour=0)
+        try:
+            day_count = _count(session, f"day:{day.date()}", day + timedelta(days=1), self._per_day)
+            if day_count is None:
+                session.rollback()
                 return "day"
-            times = self._recent.setdefault(address, deque())
-            while times and times[0] <= now - HOUR_SECONDS:
-                times.popleft()
-            if len(times) >= self._per_address_per_hour:
+            address_count = _count(
+                session,
+                f"address:{address}:{hour.isoformat()}",
+                hour + timedelta(hours=1),
+                self._per_address_per_hour,
+            )
+            if address_count is None:
+                # Undo the day's count too: a refused chat counts toward nothing.
+                session.rollback()
                 return "address"
-            times.append(now)
-            self._today += 1
-            return None
+            if day_count == 1:
+                session.execute(
+                    delete(DemoChatUsage).where(
+                        DemoChatUsage.window_ends_at < now - _KEEP_ENDED_WINDOWS
+                    )
+                )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return None
+
+
+def _count(session: Session, bucket: str, window_ends_at: datetime, limit: int) -> int | None:
+    """Add one to the bucket unless it is at the limit; the new count, or None when full.
+
+    One statement, so concurrent requests queue on the row and can never pass the limit.
+    """
+    statement = (
+        insert(DemoChatUsage)
+        .values(bucket=bucket, count=1, window_ends_at=window_ends_at)
+        .on_conflict_do_update(
+            index_elements=[DemoChatUsage.bucket],
+            set_={"count": DemoChatUsage.count + 1},
+            where=DemoChatUsage.count < limit,
+        )
+        .returning(DemoChatUsage.count)
+    )
+    return session.scalar(statement)
