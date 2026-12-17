@@ -220,6 +220,31 @@ describe('EvalsPage', () => {
     ])
   })
 
+  it('compares search time and leaves it blank for runs saved before it was recorded', async () => {
+    const timed = (run: (typeof RUNS)[number], p50: number, p95: number) => ({
+      ...run,
+      metrics: { ...run.metrics, latency_p50_ms: p50, latency_p95_ms: p95 },
+    })
+    stubApi({
+      'GET /evals/runs': [
+        {
+          status: 200,
+          body: [timed(RUNS[0], 640, 910), timed(RUNS[1], 2010, 2480), RUNS[2]],
+        },
+      ],
+      ...DETAILS,
+    })
+    renderEvals()
+
+    await screen.findByRole('table')
+    const median = screen.getByRole('row', { name: /^Time \(median\)/ })
+    expect(within(median).getByText('640 ms')).toHaveTextContent('(best)')
+    expect(within(median).getByText('2,010 ms')).not.toHaveTextContent('(best)')
+    expect(within(median).getByText('–')).toBeVisible()
+    const p95 = screen.getByRole('row', { name: /^Time \(p95\)/ })
+    expect(within(p95).getByText('910 ms')).toHaveTextContent('(best)')
+  })
+
   it('lets you swap runs but compares at most four', async () => {
     stubApi({ 'GET /evals/runs': [{ status: 200, body: RUNS }], ...DETAILS })
     renderEvals()

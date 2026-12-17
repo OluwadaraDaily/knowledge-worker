@@ -20,6 +20,8 @@ COLUMNS = (
     "mrr",
     "not_found",
     "failed",
+    "p50_ms",
+    "p95_ms",
     "run_date",
 )
 
@@ -65,6 +67,8 @@ def build_report(
                 round(metrics.mrr, 4),
                 len(metrics.not_found),
                 len(metrics.failed),
+                "" if metrics.latency_p50_ms is None else metrics.latency_p50_ms,
+                "" if metrics.latency_p95_ms is None else metrics.latency_p95_ms,
                 record.started_at.date().isoformat(),
             ]
         )

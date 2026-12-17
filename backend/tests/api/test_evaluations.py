@@ -110,6 +110,8 @@ def test_runs_are_listed_newest_first_and_broken_runs_are_skipped(
     ]
     assert runs[0]["strategy"] == "hybrid"
     assert runs[0]["metrics"]["mrr"] == 0.85
+    # Saved before search time was recorded, so it has none, and still loads.
+    assert runs[0]["metrics"]["latency_p50_ms"] is None
     assert runs[0]["plan"]["chunking_name"] == "heading-aware-800"
     assert "results" not in runs[0]
 

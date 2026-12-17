@@ -97,6 +97,13 @@ def test_failed_questions_are_recorded_and_the_run_continues(tmp_path: Path) -> 
         ("q-4", None, None),
     ]
     assert results[2].retrieved == (("doc_b", 4), ("doc_a", 7))
+    # Searches that answered are timed; failed ones are not.
+    assert [r.latency_ms is not None and r.latency_ms >= 0 for r in results] == [
+        False,
+        False,
+        True,
+        True,
+    ]
 
 
 PLAN = SimpleNamespace(
@@ -162,6 +169,7 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     assert exit_code == 0, stderr
     assert "2 questions: Hit@1 0.50, Hit@3 0.50, Hit@5 0.50, MRR 0.500" in stdout
     assert "Not found in the top 5: q-2" in stdout
+    assert "Search time: p50 " in stdout
     [run_dir] = (tmp_path / "runs").iterdir()
     assert run_dir.name.endswith("-my-docs-heading-aware-800-vector")
     assert (run_dir / "dataset.jsonl").read_bytes() == path.read_bytes()
@@ -172,6 +180,8 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     assert (record["strategy"], record["top_k"]) == ("vector", 5)
     assert record["started_at"] <= record["finished_at"]
     assert record["metrics"]["hit_at"] == {"1": 0.5, "3": 0.5, "5": 0.5}
+    assert record["metrics"]["latency_p50_ms"] >= 0
+    assert all(result["latency_ms"] >= 0 for result in record["results"])
     assert [(r["id"], r["rank"], r["error"]) for r in record["results"]] == [
         ("q-1", 1, None),
         ("q-2", None, None),

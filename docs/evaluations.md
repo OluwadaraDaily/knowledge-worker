@@ -68,6 +68,7 @@ Each run saves a folder `backend/evals/runs/<time>-<dataset>-<strategy>/` with a
 
 - **Hit@K:** the share of questions with a relevant result in the top K. K is 1, 3, 5 and 10, up to the run's top K.
 - **MRR:** the average of 1 / (rank of the first relevant result).
+- **Time (median) and Time (p95):** how long each search took, from embedding the question to the last result, reranking included. Failed questions are left out. p95 is the time 95% of searches finished within. Runs saved before this was recorded show "–".
 
 Questions not found, and questions that failed, score 0. Their ids are listed so you can inspect them.
 

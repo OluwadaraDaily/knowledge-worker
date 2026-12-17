@@ -85,6 +85,10 @@ def main(
 
     hits = ", ".join(f"Hit@{k} {value:.2f}" for k, value in metrics.hit_at.items())
     lines = [f"{metrics.questions} questions: {hits}, MRR {metrics.mrr:.3f}"]
+    if metrics.latency_p50_ms is not None:
+        lines.append(
+            f"Search time: p50 {metrics.latency_p50_ms} ms, p95 {metrics.latency_p95_ms} ms"
+        )
     if metrics.not_found:
         lines.append(f"Not found in the top {args.top_k}: {', '.join(metrics.not_found)}")
     if metrics.failed:
