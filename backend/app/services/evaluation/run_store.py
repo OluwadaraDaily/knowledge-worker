@@ -48,6 +48,9 @@ class RunMetrics(BaseModel):
     mrr: float
     not_found: list[str]
     failed: dict[str, str]
+    # Runs saved before latency was recorded have neither.
+    latency_p50_ms: int | None = None
+    latency_p95_ms: int | None = None
 
 
 class RunQuestionResult(BaseModel):
@@ -55,6 +58,7 @@ class RunQuestionResult(BaseModel):
     rank: int | None
     retrieved: list[tuple[str, int | None]]
     error: str | None = None
+    latency_ms: int | None = None
 
 
 class RunRecord(BaseModel):

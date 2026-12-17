@@ -8,8 +8,9 @@ export type Metric = {
 }
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
+const milliseconds = (value: number) => `${value.toLocaleString('en')} ms`
 
-/** Hit@k for every cutoff any run has, then MRR and missed questions. */
+/** Hit@k for every cutoff any run has, then MRR, missed questions and search time. */
 export function metricRows(runs: RunSummary[]): Metric[] {
   const cutoffs = [
     ...new Set(runs.flatMap((run) => Object.keys(run.metrics.hit_at))),
@@ -32,6 +33,18 @@ export function metricRows(runs: RunSummary[]): Metric[] {
       value: (run) =>
         run.metrics.not_found.length + Object.keys(run.metrics.failed).length,
       format: (value) => String(value),
+      higherIsBetter: false,
+    },
+    {
+      label: 'Time (median)',
+      value: (run) => run.metrics.latency_p50_ms ?? null,
+      format: milliseconds,
+      higherIsBetter: false,
+    },
+    {
+      label: 'Time (p95)',
+      value: (run) => run.metrics.latency_p95_ms ?? null,
+      format: milliseconds,
       higherIsBetter: false,
     },
   ]

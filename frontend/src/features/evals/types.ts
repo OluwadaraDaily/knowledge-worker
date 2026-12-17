@@ -15,6 +15,9 @@ export type RunMetrics = {
   mrr: number
   not_found: string[]
   failed: Record<string, string>
+  /** Absent or null for runs saved before search time was recorded. */
+  latency_p50_ms?: number | null
+  latency_p95_ms?: number | null
 }
 
 export type RunSummary = {

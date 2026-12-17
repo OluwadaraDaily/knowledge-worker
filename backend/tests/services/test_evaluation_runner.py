@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.cli import run_evaluation
 from app.integrations.openai.client import OpenAIError
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.evaluation import execution
+from app.services.evaluation import execution, runner
 from app.services.evaluation.datasets import EvaluationQuestion, load_evaluation_dataset
 from app.services.evaluation.runner import RetrievedChunk, first_relevant_rank, run_questions
 
@@ -97,6 +97,13 @@ def test_failed_questions_are_recorded_and_the_run_continues(tmp_path: Path) -> 
         ("q-4", None, None),
     ]
     assert results[2].retrieved == (("doc_b", 4), ("doc_a", 7))
+    # Searches that answered are timed; failed ones are not.
+    assert [r.latency_ms is not None and r.latency_ms >= 0 for r in results] == [
+        False,
+        False,
+        True,
+        True,
+    ]
 
 
 PLAN = SimpleNamespace(
@@ -162,6 +169,7 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     assert exit_code == 0, stderr
     assert "2 questions: Hit@1 0.50, Hit@3 0.50, Hit@5 0.50, MRR 0.500" in stdout
     assert "Not found in the top 5: q-2" in stdout
+    assert "Search time: p50 " in stdout
     [run_dir] = (tmp_path / "runs").iterdir()
     assert run_dir.name.endswith("-my-docs-heading-aware-800-vector")
     assert (run_dir / "dataset.jsonl").read_bytes() == path.read_bytes()
@@ -172,6 +180,8 @@ def test_command_saves_the_dataset_copy_and_a_text_free_run_record(
     assert (record["strategy"], record["top_k"]) == ("vector", 5)
     assert record["started_at"] <= record["finished_at"]
     assert record["metrics"]["hit_at"] == {"1": 0.5, "3": 0.5, "5": 0.5}
+    assert record["metrics"]["latency_p50_ms"] >= 0
+    assert all(result["latency_ms"] >= 0 for result in record["results"])
     assert [(r["id"], r["rank"], r["error"]) for r in record["results"]] == [
         ("q-1", 1, None),
         ("q-2", None, None),
@@ -304,3 +314,29 @@ def test_a_reranked_run_reports_a_model_that_cannot_load(
     assert exit_code == 1
     assert stderr == "Could not run the evaluation: could not load the reranker model (OSError)\n"
     assert not (tmp_path / "runs").exists()
+
+
+def test_search_time_stops_when_the_search_returns_not_after_grading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = load_evaluation_dataset(_dataset(tmp_path, _question("q-1")))
+    now = [10.0]
+    # Only the runner's clock: pytest times itself with the real one.
+    monkeypatch.setattr(
+        "app.services.evaluation.runner.time", SimpleNamespace(perf_counter=lambda: now[0])
+    )
+    grade = runner.first_relevant_rank
+
+    def slow_grading(*args: Any) -> int | None:
+        now[0] += 5  # grading takes 5 s, which must not count as search time
+        return grade(*args)
+
+    def search(_query: str) -> list[RetrievedChunk]:
+        now[0] += 0.25
+        return [_chunk("doc_a", "Founded in 2015", 0)]
+
+    monkeypatch.setattr(runner, "first_relevant_rank", slow_grading)
+
+    [result] = run_questions(dataset, search)
+
+    assert (result.rank, result.latency_ms) == (1, 250)
