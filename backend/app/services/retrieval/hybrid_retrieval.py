@@ -83,11 +83,12 @@ def _rerank_scores(
 ) -> list[float] | None:
     """The reranker's scores, or None to keep the RRF order; never logs the question."""
     texts = [candidate.result.content for candidate in ranked]
-    if not _rerank_slots.acquire(blocking=False):
+    slots = _rerank_slots  # released into the same semaphore it was taken from
+    if not slots.acquire(blocking=False):
         logger.warning("Reranker busy; keeping the RRF order")
         return None
     future = _rerank_threads.submit(reranker.score, query, texts)
-    future.add_done_callback(lambda _: _rerank_slots.release())  # also runs when cancelled
+    future.add_done_callback(lambda _: slots.release())  # also runs when cancelled
     try:
         scores = future.result(timeout=timeout)
     except TimeoutError:
