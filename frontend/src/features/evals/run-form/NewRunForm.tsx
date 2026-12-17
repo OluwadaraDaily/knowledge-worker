@@ -53,6 +53,8 @@ export function NewRunForm({
           {run.strategy === 'keyword'
             ? 'Keyword search makes no OpenAI calls.'
             : `Embeds each of the ${questionCount} questions once with OpenAI.`}
+          {run.strategy === 'hybrid_rerank' &&
+            ' Reranks locally; the first run downloads the model (about 80 MB).'}
         </span>
       </div>
       {start.error instanceof ApiError && (

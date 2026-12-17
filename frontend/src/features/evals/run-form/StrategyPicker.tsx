@@ -17,7 +17,7 @@ export function StrategyPicker({
       <legend className="mb-1.5 p-0 text-sm font-medium text-text">
         Search
       </legend>
-      <div className="flex gap-0.5 self-start rounded-lg bg-hover p-0.5">
+      <div className="flex flex-wrap gap-0.5 self-start rounded-lg bg-hover p-0.5">
         {STRATEGIES.map((option) => (
           <label key={option} className="relative">
             <input
@@ -28,7 +28,7 @@ export function StrategyPicker({
               onChange={() => onChange(option)}
               className="peer sr-only"
             />
-            <span className="block cursor-pointer rounded-md px-2.5 py-1 text-sm font-medium text-muted transition-colors duration-150 peer-checked:bg-surface peer-checked:text-text peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent hover:text-text">
+            <span className="block cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-sm font-medium text-muted transition-colors duration-150 peer-checked:bg-surface peer-checked:text-text peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent hover:text-text">
               {STRATEGY_LABELS[option]}
             </span>
           </label>

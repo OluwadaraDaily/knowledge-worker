@@ -60,6 +60,7 @@ Plan names are `<chunking>--<embedding model>-<dimensions>`, as listed on the Ev
 - `vector`: embeddings only
 - `keyword`: full-text search only
 - `hybrid`: both, fused with Reciprocal Rank Fusion
+- `hybrid_rerank`: hybrid over each method's top 30, re-ordered by the `RERANKER_MODEL` cross-encoder whatever `RERANKER` says. A question where the reranker fails is recorded as failed (`RerankerFallbackError`), not scored as plain hybrid.
 
 Each run saves a folder `backend/evals/runs/<time>-<dataset>-<strategy>/` with a copy of the question set (`dataset.jsonl`) and the results (`run.json`).
 

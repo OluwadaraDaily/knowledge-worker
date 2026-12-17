@@ -6,6 +6,7 @@ inside a transaction that is always rolled back.
 """
 
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,7 +40,8 @@ from app.services.document_processing.plan_specs import (
 )
 from app.services.evaluation.datasets import load_evaluation_dataset
 from app.services.evaluation.execution import execute_run
-from app.services.retrieval.hybrid_retrieval import search_hybrid
+from app.services.evaluation.metrics import RunMetrics
+from app.services.retrieval.hybrid_retrieval import Reranker, search_hybrid
 from app.services.retrieval.keyword_retrieval import search_by_keyword
 from app.services.retrieval.vector_retrieval import search_by_vector
 from app.services.synchronization.document_sync import unchanged_indexed_document
@@ -354,6 +356,59 @@ def test_an_evaluation_run_searches_the_database_and_saves_its_record(
     assert record["results"][0]["retrieved"][0] == ["integration-doc", 1]
     assert (run_dir / "dataset.jsonl").read_bytes() == dataset_file.read_bytes()
     assert run_dir.parent == tmp_path / "runs"
+
+
+class ConstantReranker:
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        return [1.0] * len(texts)
+
+
+class CrashingReranker:
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        raise RuntimeError("model crashed")
+
+
+def test_a_reranked_run_is_saved_as_its_own_strategy_and_a_fallback_fails_the_question(
+    session: Session, tmp_path: Path
+) -> None:
+    user, plan = _indexed_document(session)
+
+    def run(folder: str, reranker: Reranker) -> tuple[Path, RunMetrics]:
+        # A folder each: two runs in the same second would share a run directory name.
+        dataset_file = tmp_path / folder / "reefs.jsonl"
+        dataset_file.parent.mkdir()
+        dataset_file.write_text(
+            json.dumps(
+                {
+                    "id": "q-01",
+                    "question": "What do coral reefs shelter?",
+                    "reference_answer": "Fish.",
+                    "category": "direct_fact",
+                    "sources": [{"google_file_id": "integration-doc", "keywords": ["coral"]}],
+                }
+            )
+            + "\n"
+        )
+        return execute_run(
+            session,
+            user.id,
+            dataset_file,
+            load_evaluation_dataset(dataset_file),
+            plan,
+            "hybrid_rerank",
+            5,
+            TopicProvider(),
+            reranker=reranker,
+        )
+
+    run_dir, metrics = run("ok", ConstantReranker())
+    _, fallback = run("crash", CrashingReranker())
+
+    assert metrics.mrr == 1.0
+    assert run_dir.name.endswith("-hybrid_rerank")
+    assert json.loads((run_dir / "run.json").read_text())["strategy"] == "hybrid_rerank"
+    # Scored as plain hybrid, it would look like the reranker worked.
+    assert (fallback.mrr, fallback.failed) == (0.0, {"q-01": "RerankerFallbackError"})
 
 
 class FailingTopicProvider(TopicProvider):

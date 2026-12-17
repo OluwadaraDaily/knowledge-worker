@@ -14,10 +14,14 @@ def _cross_encoder(model: str) -> CrossEncoderReranker:
     return CrossEncoderReranker(model)  # loaded once per process: loading takes about a second
 
 
+def get_cross_encoder() -> Reranker:
+    """The RERANKER_MODEL cross-encoder whatever RERANKER says, so evals can compare with it."""
+    with _load_lock:
+        return _cross_encoder(get_settings().reranker_model)
+
+
 def get_optional_reranker() -> Reranker | None:
     """The configured reranker, or None when RERANKER=none and hybrid keeps its RRF order."""
-    settings = get_settings()
-    if settings.reranker == "none":
+    if get_settings().reranker == "none":
         return None
-    with _load_lock:
-        return _cross_encoder(settings.reranker_model)
+    return get_cross_encoder()

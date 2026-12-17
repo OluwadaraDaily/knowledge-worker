@@ -273,7 +273,9 @@ def test_starting_a_run_saves_it_in_the_background_and_reports_progress(
 ) -> None:
     calls: list[dict[str, object]] = []
 
-    def fake_execute(*args: Any, on_question: Callable[[], None]) -> tuple[Path, None]:
+    def fake_execute(
+        *args: Any, on_question: Callable[[], None], reranker: object
+    ) -> tuple[Path, None]:
         _session, _user_id, path, dataset, _plan, strategy, top_k, provider = args
         calls.append(
             {
@@ -366,6 +368,46 @@ def test_vector_runs_need_an_embedding_key_but_keyword_runs_do_not(
     assert refused.status_code == 503
     assert refused.json() == {"detail": "Embedding provider is not configured"}
     assert started.status_code == 202
+
+
+def test_reranked_runs_load_the_cross_encoder_and_other_runs_do_not(
+    start_client: TestClient, monkeypatch: pytest.MonkeyPatch, evals_dir: Path
+) -> None:
+    cross_encoder = object()
+    loads: list[None] = []
+    passed: list[object] = []
+
+    def load() -> object:
+        loads.append(None)
+        return cross_encoder
+
+    def fake_execute(*_args: Any, on_question: Callable[[], None], reranker: object) -> Any:
+        passed.append(reranker)
+        return evals_dir / "runs" / "20261204T150000Z-x", None
+
+    monkeypatch.setattr(evaluations_module, "get_cross_encoder", load)
+    monkeypatch.setattr(background_jobs_module, "execute_run", fake_execute)
+
+    assert _start(start_client, strategy="hybrid").status_code == 202
+    assert _start(start_client, strategy="hybrid_rerank").status_code == 202
+
+    assert passed == [None, cross_encoder]
+    assert len(loads) == 1
+
+
+def test_a_reranker_that_cannot_load_is_refused_before_a_job_starts(
+    start_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> object:
+        raise OSError("download failed for /private/cache/path")
+
+    monkeypatch.setattr(evaluations_module, "get_cross_encoder", broken)
+
+    refused = _start(start_client, strategy="hybrid_rerank")
+
+    assert refused.status_code == 503
+    assert refused.json() == {"detail": "Could not load the reranker model. Check the backend log."}
+    assert jobs_module.active_job() is None
 
 
 def test_a_run_that_cannot_finish_is_reported_without_its_error_text(

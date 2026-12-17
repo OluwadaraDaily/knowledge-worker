@@ -13,6 +13,10 @@ import type {
 
 export const RECONNECT_MESSAGE = 'Reconnect Google to see your evaluations.'
 
+// Sent by the backend when a "Hybrid + reranker" run can't load its model.
+const RERANKER_UNAVAILABLE =
+  'Could not load the reranker model. Check the backend log.'
+
 const START_ERRORS: Record<number, string> = {
   503: 'Add an OpenAI API key to the backend to use OpenAI embeddings.',
 }
@@ -29,13 +33,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         : init?.method === 'POST'
           ? (START_ERRORS[response.status] ?? 'Could not start. Try again.')
           : 'Could not load evaluation runs.'
-    if (init?.method === 'POST' && [404, 409, 422].includes(response.status)) {
+    if (
+      init?.method === 'POST' &&
+      [404, 409, 422, 503].includes(response.status)
+    ) {
       // These details name the question set, plan, or running job, never private text.
       const body = (await response.json().catch(() => null)) as {
         detail?: unknown
       } | null
       const detail = body?.detail
-      if (typeof detail === 'string') message = detail
+      // A 503 means a missing OpenAI key, unless the reranker model is what failed.
+      if (response.status === 503) {
+        if (detail === RERANKER_UNAVAILABLE) message = detail
+      } else if (typeof detail === 'string') message = detail
       // Field validation errors arrive as a list; show the first one's message.
       else if (Array.isArray(detail) && typeof detail[0]?.msg === 'string')
         message = detail[0].msg.replace(/^Value error, /, '')
