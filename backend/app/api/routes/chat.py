@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
+from app.api.dependencies.reranking import get_optional_reranker
 from app.api.dependencies.viewer import Viewer, require_chat_viewer
 from app.api.schemas.chat import (
     ChatCitation,
@@ -30,6 +31,7 @@ from app.services.conversations.store import (
 )
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.generation import AnswerSource, GroundedAnswerService, LLMProvider
+from app.services.retrieval.hybrid_retrieval import Reranker
 from app.services.retrieval.question_retrieval import (
     EmbeddingProviderUnavailableError,
     MetadataFilters,
@@ -62,6 +64,7 @@ def chat(
     embedding_provider: Annotated[
         EmbeddingProvider | None, Depends(get_optional_embedding_provider)
     ],
+    reranker: Annotated[Reranker | None, Depends(get_optional_reranker)],
 ) -> ChatResponse:
     try:
         processing_plan = session.scalar(
@@ -88,6 +91,7 @@ def chat(
             embedding_provider,
             top_k=request.top_k,
             filters=MetadataFilters(**request.filters.model_dump()) if request.filters else None,
+            reranker=reranker,
         )
         logger.info(
             "Retrieved %d results with %s search in %.0fms",

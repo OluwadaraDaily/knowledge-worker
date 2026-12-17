@@ -13,6 +13,14 @@ from app.services.retrieval.vector_retrieval import search_by_vector
 
 logger = logging.getLogger(__name__)
 
+# Candidates each method hands the reranker; a wider pool lets it find chunks RRF ranked low.
+RERANK_POOL_SIZE = 30
+
+
+class Reranker(Protocol):
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        """One relevance score per text, in order; higher means more relevant to the query."""
+
 
 class RetrievalCandidate(Protocol):
     @property
@@ -41,6 +49,7 @@ class RetrievalCandidate(Protocol):
 class _FusedCandidate:
     result: RetrievalCandidate
     score: float = 0.0
+    rerank_score: float | None = None
     vector_rank: int | None = None
     keyword_rank: int | None = None
 
@@ -57,6 +66,7 @@ class HybridSearchResult:
     score: float
     vector_rank: int | None
     keyword_rank: int | None
+    rerank_score: float | None = None
 
 
 def search_hybrid(
@@ -68,17 +78,24 @@ def search_hybrid(
     *,
     top_k: int = 10,
     rrf_k: int = 60,
+    reranker: Reranker | None = None,
+    pool_size: int = RERANK_POOL_SIZE,
 ) -> tuple[HybridSearchResult, ...]:
-    """Fuse vector and keyword rankings with deterministic Reciprocal Rank Fusion."""
+    """Fuse vector and keyword rankings with deterministic Reciprocal Rank Fusion.
+
+    With a reranker, each method returns `pool_size` candidates, and the reranker's
+    scores replace the RRF order before the top `top_k` are kept.
+    """
     if top_k <= 0:
         raise ValueError("top_k must be positive")
     if rrf_k <= 0:
         raise ValueError("rrf_k must be positive")
 
+    fetch = max(top_k, pool_size) if reranker else top_k
     vector_results = search_by_vector(
-        session, user_id, query, processing_plan, provider, top_k=top_k
+        session, user_id, query, processing_plan, provider, top_k=fetch
     )
-    keyword_results = search_by_keyword(session, user_id, query, processing_plan, top_k=top_k)
+    keyword_results = search_by_keyword(session, user_id, query, processing_plan, top_k=fetch)
     candidates: dict[UUID, _FusedCandidate] = {}
 
     def add_results(results: Sequence[RetrievalCandidate], method: str) -> None:
@@ -96,12 +113,20 @@ def search_hybrid(
     ranked = sorted(
         candidates.values(),
         key=lambda candidate: (-candidate.score, str(candidate.result.chunk_id)),
-    )[:top_k]
+    )
+    if reranker and ranked:
+        scores = reranker.score(query, [candidate.result.content for candidate in ranked])
+        for candidate, rerank_score in zip(ranked, scores, strict=True):
+            candidate.rerank_score = rerank_score
+        # A stable sort, so equal reranker scores keep their RRF order.
+        ranked.sort(key=lambda candidate: -(candidate.rerank_score or 0.0))
+    ranked = ranked[:top_k]
     logger.info(
-        "Hybrid search fused %d vector + %d keyword results into %d",
+        "Hybrid search fused %d vector + %d keyword results into %d%s",
         len(vector_results),
         len(keyword_results),
         len(ranked),
+        " (reranked)" if reranker else "",
     )
     return tuple(
         HybridSearchResult(
@@ -115,6 +140,7 @@ def search_hybrid(
             score=candidate.score,
             vector_rank=candidate.vector_rank,
             keyword_rank=candidate.keyword_rank,
+            rerank_score=candidate.rerank_score,
         )
         for candidate in ranked
     )
