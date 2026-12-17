@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 from collections.abc import Sequence
 from dataclasses import replace
@@ -12,6 +13,7 @@ from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
 from app.services.document_processing.embeddings import EmbeddingProvider
+from app.services.retrieval import hybrid_retrieval
 from app.services.retrieval.hybrid_retrieval import Reranker, search_hybrid
 from app.services.retrieval.keyword_retrieval import KeywordSearchResult
 from app.services.retrieval.vector_retrieval import VectorSearchResult
@@ -226,3 +228,43 @@ def test_a_failing_reranker_keeps_the_rrf_order(
     assert [(r.chunk_id.int, r.rerank_score) for r in results] == [(2, None), (1, None)]
     assert [record.getMessage() for record in caplog.records] == [warning]
     assert "secret question" not in caplog.text
+
+
+def test_a_busy_reranker_is_skipped_and_its_slots_come_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _stub_searches(monkeypatch, [])
+    release = threading.Event()
+
+    class StuckReranker:
+        calls = 0
+
+        def score(self, query: str, texts: Sequence[str]) -> list[float]:
+            StuckReranker.calls += 1
+            release.wait(5)
+            return [0.0] * len(texts)
+
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(hybrid_retrieval, "_rerank_slots", slots)
+
+    def search() -> tuple[int, ...]:
+        results = search_hybrid(
+            cast(Session, SessionStub()),
+            UUID(int=20),
+            "query",
+            config(),
+            cast(EmbeddingProvider, Provider()),
+            top_k=2,
+            reranker=StuckReranker(),
+            rerank_timeout=0.05,
+        )
+        return tuple(r.chunk_id.int for r in results)
+
+    with caplog.at_level(logging.WARNING):
+        assert search() == (2, 1)  # times out; its call still holds the only slot
+        assert search() == (2, 1)  # skipped without queueing more work
+
+    assert StuckReranker.calls == 1
+    assert [r.getMessage() for r in caplog.records][-1] == "Reranker busy; keeping the RRF order"
+    release.set()  # the stuck call finishes and hands its slot back
+    assert slots.acquire(timeout=1)

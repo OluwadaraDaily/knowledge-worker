@@ -1,4 +1,5 @@
 import logging
+import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -18,9 +19,11 @@ logger = logging.getLogger(__name__)
 RERANK_POOL_SIZE = 30
 # Past this, chat answers with the RRF order instead of waiting on the reranker.
 RERANK_TIMEOUT_SECONDS = 2.0
-# shortcut: a timed-out score() keeps running in its thread (Python can't stop it), and calls
-# queued behind it time out too, so a stuck model degrades chat to RRF rather than blocking it.
+# shortcut: a timed-out score() keeps running in its thread (Python can't stop it). At most
+# 8 calls are in flight or queued; past that, chat skips reranking, so a stuck model can't
+# pile up work. Upgrade to a model in its own process if timeouts become common.
 _rerank_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rerank")
+_rerank_slots = threading.BoundedSemaphore(8)
 
 
 class Reranker(Protocol):
@@ -80,10 +83,15 @@ def _rerank_scores(
 ) -> list[float] | None:
     """The reranker's scores, or None to keep the RRF order; never logs the question."""
     texts = [candidate.result.content for candidate in ranked]
+    if not _rerank_slots.acquire(blocking=False):
+        logger.warning("Reranker busy; keeping the RRF order")
+        return None
     future = _rerank_threads.submit(reranker.score, query, texts)
+    future.add_done_callback(lambda _: _rerank_slots.release())  # also runs when cancelled
     try:
         scores = future.result(timeout=timeout)
     except TimeoutError:
+        future.cancel()  # drops the call if it is still queued; a running one can't be stopped
         logger.warning("Reranker took over %.1fs; keeping the RRF order", timeout)
         return None
     except Exception as error:
