@@ -117,6 +117,7 @@ def _run(
     plan: object = PLAN,
     provider: Callable[[Any], EmbeddingProvider | None] | None = None,
     chunks: Sequence[RetrievedChunk] | Exception = (),
+    reranker: Callable[[], Any] = object,
 ) -> tuple[int, str, str]:
     def find_plan(_session: Session, name: str | None) -> object:
         if isinstance(plan, Exception):
@@ -141,6 +142,7 @@ def _run(
         provider or (lambda _method: cast(EmbeddingProvider, object())),
         stdout,
         stderr,
+        reranker,
     )
     return exit_code, stdout.getvalue(), stderr.getvalue()
 
@@ -284,3 +286,21 @@ def test_command_rejects_an_invalid_dataset(
 
     assert exit_code == 1
     assert "Invalid dataset" in stderr
+
+
+def test_a_reranked_run_reports_a_model_that_cannot_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> Any:
+        raise OSError("no network")
+
+    exit_code, _, stderr = _run(
+        tmp_path,
+        monkeypatch,
+        [str(_dataset(tmp_path, _question())), "--strategy", "hybrid_rerank"],
+        reranker=broken,
+    )
+
+    assert exit_code == 1
+    assert stderr == "Could not run the evaluation: could not load the reranker model (OSError)\n"
+    assert not (tmp_path / "runs").exists()

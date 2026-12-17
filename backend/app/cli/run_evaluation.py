@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import embedding_provider_for
+from app.api.dependencies.reranking import get_cross_encoder
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
 from app.db.models.user import User
@@ -19,6 +20,7 @@ from app.db.session import get_engine
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.evaluation.datasets import EvaluationDatasetError, load_evaluation_dataset
 from app.services.evaluation.execution import MAX_TOP_K, STRATEGIES, execute_run
+from app.services.retrieval.hybrid_retrieval import Reranker
 
 
 class RunError(Exception):
@@ -33,6 +35,7 @@ def main(
     ),
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
+    reranker_factory: Callable[[], Reranker] = get_cross_encoder,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli.run_evaluation")
     parser.add_argument("dataset", type=Path)
@@ -57,8 +60,17 @@ def main(
             plan = _plan(session, args.plan)
             user_id = _single_user_id(session)
             provider = None if args.strategy == "keyword" else _provider(provider_factory, plan)
+            reranker = _reranker(reranker_factory) if args.strategy == "hybrid_rerank" else None
             run_dir, metrics = execute_run(
-                session, user_id, args.dataset, dataset, plan, args.strategy, args.top_k, provider
+                session,
+                user_id,
+                args.dataset,
+                dataset,
+                plan,
+                args.strategy,
+                args.top_k,
+                provider,
+                reranker=reranker,
             )
     except (RunError, RuntimeError) as error:
         stderr.write(f"Could not run the evaluation: {error}\n")
@@ -114,3 +126,10 @@ def _default_session() -> Session:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _reranker(factory: Callable[[], Reranker]) -> Reranker:
+    try:
+        return factory()  # the first load downloads the model
+    except Exception as error:
+        raise RunError(f"could not load the reranker model ({type(error).__name__})") from error

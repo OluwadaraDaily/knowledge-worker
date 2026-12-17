@@ -25,7 +25,7 @@ help:
 		'seed-processing-plan  Create and activate the default processing plan' \
 		'check-eval-dataset    Check an evaluation dataset (DATASET=backend/evals/<file>.jsonl)' \
 		'generate-eval-questions  Draft questions (OUTPUT=backend/evals/<new>.jsonl COUNT=20-50)' \
-		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid [PLAN=] [TOP_K=])' \
+		'run-evaluation        Run a dataset (DATASET=... STRATEGY=vector|keyword|hybrid|hybrid_rerank [PLAN=] [TOP_K=])' \
 		'index-baseline-plans  Index stored Docs under the fixed 500/50 and 1000/100 plans' \
 		'eval-report           Save run scores as CSV and Markdown in backend/evals/reports (DATASET=my-docs [OUTPUT=<file>.csv|.md])' \
 		'rotate-token-key      Re-encrypt stored Google tokens with the first TOKEN_ENCRYPTION_KEY' \
@@ -129,7 +129,7 @@ eval-report:
 	$(if $(OUTPUT),,PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.report_evaluations $(DATASET) --output $(BACKEND_DIR)/evals/reports/$(DATASET).md)
 
 run-evaluation:
-	@test -n "$(DATASET)" -a -n "$(STRATEGY)" || { echo 'Usage: make run-evaluation DATASET=backend/evals/<file>.jsonl STRATEGY=vector|keyword|hybrid [PLAN=<name>] [TOP_K=10]'; exit 2; }
+	@test -n "$(DATASET)" -a -n "$(STRATEGY)" || { echo 'Usage: make run-evaluation DATASET=backend/evals/<file>.jsonl STRATEGY=vector|keyword|hybrid|hybrid_rerank [PLAN=<name>] [TOP_K=10]'; exit 2; }
 	PYTHONPATH=$(BACKEND_DIR) $(PYTHON_BIN)/python -m app.cli.run_evaluation $(DATASET) --strategy $(STRATEGY) $(if $(PLAN),--plan $(PLAN)) $(if $(TOP_K),--top-k $(TOP_K))
 
 index-baseline-plans:

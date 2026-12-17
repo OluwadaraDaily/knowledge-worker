@@ -17,13 +17,19 @@ from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.evaluation.datasets import EvaluationDataset
 from app.services.evaluation.metrics import RunMetrics, calculate_metrics
 from app.services.evaluation.runner import RetrievedChunk, run_questions
-from app.services.retrieval.hybrid_retrieval import HybridSearchResult, search_hybrid
+from app.services.retrieval.hybrid_retrieval import HybridSearchResult, Reranker, search_hybrid
 from app.services.retrieval.keyword_retrieval import KeywordSearchResult, search_by_keyword
 from app.services.retrieval.vector_retrieval import VectorSearchResult, search_by_vector
 
-Strategy = Literal["vector", "keyword", "hybrid"]
+Strategy = Literal["vector", "keyword", "hybrid", "hybrid_rerank"]
 STRATEGIES: tuple[Strategy, ...] = get_args(Strategy)
 MAX_TOP_K = 50
+# Far above chat's limit, so a slow CPU doesn't fail questions; a run measures quality, not speed.
+EVAL_RERANK_TIMEOUT_SECONDS = 30.0
+
+
+class RerankerFallbackError(RuntimeError):
+    """The reranker failed and hybrid fell back to RRF, so the question can't count as reranked."""
 
 
 def searcher(
@@ -33,6 +39,7 @@ def searcher(
     provider: EmbeddingProvider | None,
     strategy: Strategy,
     top_k: int,
+    reranker: Reranker | None = None,
 ) -> Callable[[str], Sequence[RetrievedChunk]]:
     file_ids = {
         document_id: file_id
@@ -50,7 +57,21 @@ def searcher(
             results = search_by_vector(session, user_id, query, plan, provider, top_k=top_k)
         else:
             assert provider is not None
-            results = search_hybrid(session, user_id, query, plan, provider, top_k=top_k)
+            rerank = reranker if strategy == "hybrid_rerank" else None
+            assert strategy == "hybrid" or rerank is not None
+            hybrid = search_hybrid(
+                session,
+                user_id,
+                query,
+                plan,
+                provider,
+                top_k=top_k,
+                reranker=rerank,
+                rerank_timeout=EVAL_RERANK_TIMEOUT_SECONDS,
+            )
+            if rerank is not None and hybrid and hybrid[0].rerank_score is None:
+                raise RerankerFallbackError
+            results = hybrid
         return [RetrievedChunk(file_ids[r.document_id], r.chunk_number, r.content) for r in results]
 
     return search
@@ -67,10 +88,11 @@ def execute_run(
     provider: EmbeddingProvider | None,
     *,
     on_question: Callable[[], None] = lambda: None,
+    reranker: Reranker | None = None,
 ) -> tuple[Path, RunMetrics]:
     """Ask every question, then save run.json and a copy of the exact dataset used."""
     started_at = datetime.now(UTC)
-    search = searcher(session, user_id, plan, provider, strategy, top_k)
+    search = searcher(session, user_id, plan, provider, strategy, top_k, reranker)
 
     def search_and_report(query: str) -> Sequence[RetrievedChunk]:
         try:

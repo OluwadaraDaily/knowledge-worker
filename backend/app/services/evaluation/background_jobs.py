@@ -13,6 +13,7 @@ from app.services.document_processing.plan_indexing import index_plan
 from app.services.evaluation.datasets import EvaluationDataset
 from app.services.evaluation.execution import Strategy, execute_run
 from app.services.evaluation.jobs import fail_job, finish_job, record_progress
+from app.services.retrieval.hybrid_retrieval import Reranker
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ def run_evaluation_job(
     strategy: Strategy,
     top_k: int,
     provider: EmbeddingProvider | None,
+    reranker: Reranker | None = None,
 ) -> None:
     """Run with its own session (the request's is closed) and record the outcome."""
     try:
@@ -44,6 +46,7 @@ def run_evaluation_job(
                 top_k,
                 provider,
                 on_question=lambda: record_progress(job_id),
+                reranker=reranker,
             )
     except Exception:
         # Failed questions are recorded inside the run; reaching here means nothing was saved.

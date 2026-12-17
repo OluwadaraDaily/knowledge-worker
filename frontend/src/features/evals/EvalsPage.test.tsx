@@ -9,7 +9,7 @@ type Reply = { status: number; body?: unknown }
 function summary(
   id: string,
   chunking: string,
-  strategy: 'vector' | 'keyword' | 'hybrid',
+  strategy: 'vector' | 'keyword' | 'hybrid' | 'hybrid_rerank',
   mrr: number,
   overrides: object = {},
 ) {
@@ -438,6 +438,42 @@ describe('EvalsPage', () => {
       await screen.findByText('Answered 7 of 28 questions from my-docs…'),
     ).toBeVisible()
     expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled()
+  })
+
+  it('runs hybrid with the reranker and says when its model cannot load', async () => {
+    const fetchMock = stubApi({
+      'GET /evals/runs': [{ status: 200, body: [] }],
+      'POST /evals/runs': [
+        {
+          status: 503,
+          body: {
+            detail: 'Could not load the reranker model. Check the backend log.',
+          },
+        },
+        { status: 202, body: job() },
+      ],
+      'GET /evals/jobs/job-1': [{ status: 200, body: job() }],
+    })
+    renderEvals()
+
+    fireEvent.click(
+      await screen.findByRole('radio', { name: 'Hybrid + reranker' }),
+    )
+    expect(screen.getByText(/the first run downloads the model/)).toBeVisible()
+    const run = screen.getByRole('button', { name: 'Run evaluation' })
+    fireEvent.click(run)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load the reranker model. Check the backend log.',
+    )
+
+    fireEvent.click(run)
+    expect(await screen.findByRole('progressbar')).toBeVisible()
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init?.method === 'POST',
+    )
+    expect(JSON.parse(String(posts[1]?.[1]?.body))).toMatchObject({
+      strategy: 'hybrid_rerank',
+    })
   })
 
   it('says how to fix a missing OpenAI key and a run that failed', async () => {

@@ -22,7 +22,7 @@ export type RunSummary = {
   dataset_name: string
   dataset_sha256: string
   plan: RunPlan
-  strategy: 'vector' | 'keyword' | 'hybrid'
+  strategy: 'vector' | 'keyword' | 'hybrid' | 'hybrid_rerank'
   top_k: number
   started_at: string
   finished_at: string

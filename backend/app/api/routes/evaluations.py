@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -6,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.embeddings import embedding_provider_for
 from app.api.dependencies.google import require_google_connection, require_owner
+from app.api.dependencies.reranking import get_cross_encoder
 from app.api.schemas.evaluations import (
     DatasetResponse,
     IndexingEstimateResponse,
@@ -52,9 +54,12 @@ from app.services.evaluation.run_store import (
     load_run,
     load_run_questions,
 )
+from app.services.retrieval.hybrid_retrieval import Reranker
 from app.services.synchronization.run_lifecycle import find_live_sync_run
 
 # Datasets and runs are shared files in evals_dir, so every route is owner-only.
+logger = logging.getLogger(__name__)
+
 evaluations_router = APIRouter(prefix="/evals", dependencies=[Depends(require_owner)])
 
 
@@ -223,6 +228,17 @@ def start_run(
         provider = embedding_provider_for(method.model, method.dimensions)
         if provider is None:
             raise HTTPException(status_code=503, detail="Embedding provider is not configured")
+    reranker: Reranker | None = None
+    if request.strategy == "hybrid_rerank":
+        try:
+            reranker = get_cross_encoder()  # the first load downloads the model
+        except Exception as error:
+            logger.warning("Could not load the reranker model: %s", type(error).__name__)
+            raise HTTPException(
+                status_code=503,
+                # The Evals page shows this text as is; keep it in step with its api.ts.
+                detail="Could not load the reranker model. Check the backend log.",
+            ) from error
     try:
         job = start_job("evaluation", dataset.name, len(dataset.questions))
     except JobAlreadyRunningError as error:
@@ -238,6 +254,7 @@ def start_run(
         request.strategy,
         request.top_k,
         provider,
+        reranker,
     )
     return _job_response(job)
 

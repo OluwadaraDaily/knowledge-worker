@@ -15,6 +15,7 @@ export const STRATEGY_LABELS: Record<RunSummary['strategy'], string> = {
   vector: 'Vector',
   keyword: 'Keyword',
   hybrid: 'Hybrid',
+  hybrid_rerank: 'Hybrid + reranker',
 }
 
 /** The newest run of each distinct setup, newest first, up to MAX_COMPARED. */

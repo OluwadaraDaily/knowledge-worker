@@ -62,7 +62,7 @@ class RunRecord(BaseModel):
 
     dataset: RunDataset
     processing_plan: RunPlan
-    strategy: Literal["vector", "keyword", "hybrid"]
+    strategy: Literal["vector", "keyword", "hybrid", "hybrid_rerank"]
     top_k: int
     started_at: datetime
     finished_at: datetime
