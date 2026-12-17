@@ -124,12 +124,12 @@ def _default_session() -> Session:
     return Session(get_engine())
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 def _reranker(factory: Callable[[], Reranker]) -> Reranker:
     try:
         return factory()  # the first load downloads the model
     except Exception as error:
         raise RunError(f"could not load the reranker model ({type(error).__name__})") from error
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
