@@ -1,3 +1,6 @@
+import logging
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import cast
@@ -10,7 +13,8 @@ from app.db.models.chunking_method import ChunkingMethod
 from app.db.models.embedding_method import EmbeddingMethod
 from app.db.models.processing_plan import ProcessingPlan
 from app.services.document_processing.embeddings import EmbeddingProvider
-from app.services.retrieval.hybrid_retrieval import search_hybrid
+from app.services.retrieval import hybrid_retrieval
+from app.services.retrieval.hybrid_retrieval import Reranker, search_hybrid
 from app.services.retrieval.keyword_retrieval import KeywordSearchResult
 from app.services.retrieval.vector_retrieval import VectorSearchResult
 
@@ -174,21 +178,93 @@ def test_without_a_reranker_hybrid_fetches_only_top_k(monkeypatch: pytest.Monkey
     assert all(r.rerank_score is None for r in results)
 
 
-def test_reranker_returning_the_wrong_number_of_scores_is_an_error(
+class BrokenReranker:
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        raise RuntimeError("onnx session crashed")
+
+
+class ShortReranker:
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        return [1.0]
+
+
+class SlowReranker:
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        time.sleep(0.5)
+        return [float(i) for i in range(len(texts))]
+
+
+@pytest.mark.parametrize(
+    ("reranker", "warning"),
+    [
+        (BrokenReranker(), "Reranker failed (RuntimeError); keeping the RRF order"),
+        (ShortReranker(), "Reranker returned 1 scores for 3 results; keeping the RRF order"),
+        (SlowReranker(), "Reranker took over 0.1s; keeping the RRF order"),
+    ],
+    ids=["raises", "wrong-count", "too-slow"],
+)
+def test_a_failing_reranker_keeps_the_rrf_order(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reranker: Reranker,
+    warning: str,
 ) -> None:
     _stub_searches(monkeypatch, [])
+    started = time.perf_counter()
 
-    class ShortReranker:
+    with caplog.at_level(logging.WARNING):
+        results = search_hybrid(
+            cast(Session, SessionStub()),
+            UUID(int=20),
+            "secret question",
+            config(),
+            cast(EmbeddingProvider, Provider()),
+            top_k=2,
+            reranker=reranker,
+            rerank_timeout=0.1,
+        )
+
+    assert time.perf_counter() - started < 0.4  # didn't wait for the slow reranker
+    assert [(r.chunk_id.int, r.rerank_score) for r in results] == [(2, None), (1, None)]
+    assert [record.getMessage() for record in caplog.records] == [warning]
+    assert "secret question" not in caplog.text
+
+
+def test_a_busy_reranker_is_skipped_and_its_slots_come_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _stub_searches(monkeypatch, [])
+    release = threading.Event()
+
+    class StuckReranker:
+        calls = 0
+
         def score(self, query: str, texts: Sequence[str]) -> list[float]:
-            return [1.0]
+            StuckReranker.calls += 1
+            release.wait(5)
+            return [0.0] * len(texts)
 
-    with pytest.raises(ValueError):
-        search_hybrid(
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(hybrid_retrieval, "_rerank_slots", slots)
+
+    def search() -> tuple[int, ...]:
+        results = search_hybrid(
             cast(Session, SessionStub()),
             UUID(int=20),
             "query",
             config(),
             cast(EmbeddingProvider, Provider()),
-            reranker=ShortReranker(),
+            top_k=2,
+            reranker=StuckReranker(),
+            rerank_timeout=0.05,
         )
+        return tuple(r.chunk_id.int for r in results)
+
+    with caplog.at_level(logging.WARNING):
+        assert search() == (2, 1)  # times out; its call still holds the only slot
+        assert search() == (2, 1)  # skipped without queueing more work
+
+    assert StuckReranker.calls == 1
+    assert [r.getMessage() for r in caplog.records][-1] == "Reranker busy; keeping the RRF order"
+    release.set()  # the stuck call finishes and hands its slot back
+    assert slots.acquire(timeout=1)

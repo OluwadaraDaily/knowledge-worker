@@ -112,6 +112,7 @@ sequenceDiagram
     API->>API: fuse with Reciprocal Rank Fusion (k = 60)
     opt RERANKER=cross-encoder
         API->>API: fuse top 30 of each instead, score every pair with a local cross-encoder, keep the best
+        Note over API: reranker error, wrong output or over 2 s → keep the RRF order
     end
     API->>AI: question + retrieved chunks as numbered sources (CHAT_MODEL)
     AI-->>API: JSON: check, answer, citations [source ids]
