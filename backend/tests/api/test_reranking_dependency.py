@@ -6,7 +6,7 @@ import pytest
 
 from app.api.dependencies import reranking
 from app.api.dependencies.reranking import get_optional_reranker
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 LOADS: list[str] = []
 
@@ -29,8 +29,10 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()  # so later tests don't keep this test's RERANKER
 
 
-def test_reranker_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("RERANKER", raising=False)
+def test_reranker_is_off_by_default_and_with_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings.model_fields["reranker"].default == "none"
+    # Set, not deleted: a developer's .env may turn the reranker on.
+    monkeypatch.setenv("RERANKER", "none")
 
     assert get_optional_reranker() is None
     assert LOADS == []
