@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from app.api.dependencies.embeddings import get_optional_embedding_provider
 from app.api.dependencies.generation import get_llm_provider
 from app.api.dependencies.google import get_optional_google_connection
+from app.api.dependencies.reranking import get_optional_reranker
 from app.api.dependencies.viewer import (
     LIMIT_MESSAGES,
     Viewer,
@@ -195,6 +196,33 @@ def test_chat_returns_grounded_answer_with_retrieval_and_sources(
     assert payload["citations"][0]["sources"][0]["document_title"] == "Research"
     assert payload["citations"][0]["sources"][0]["section"] == "Findings"
     assert payload["citations"][0]["sources"][0]["web_url"] == result.web_url
+
+
+def test_chat_searches_with_the_configured_reranker(
+    monkeypatch: pytest.MonkeyPatch, saved_chats: SavedChats
+) -> None:
+    config = _config()
+    reranker = object()
+    seen: list[object] = []
+
+    def search(*_args: object, **kwargs: object) -> tuple[NormalizedRetrievalResult, ...]:
+        seen.append(kwargs["reranker"])
+        return ()
+
+    monkeypatch.setattr(question_retrieval, "search_hybrid", search)
+    app = _app(config, _connection(), json.dumps({"answer": "", "citations": []}))
+    app.dependency_overrides[get_optional_reranker] = lambda: reranker
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/chat",
+                json={"question": "What did the study find?", "processing_plan_id": str(config.id)},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert seen == [reranker]
 
 
 def test_chat_returns_insufficient_evidence_without_retrieval(

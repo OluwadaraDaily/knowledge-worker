@@ -37,7 +37,7 @@ How-to guides: [syncing](docs/sync.md), [database migrations](docs/migrations.md
 
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy, Alembic.
 - **Frontend:** React, Vite, Tailwind CSS.
-- **Search:** pgvector similarity search combined with PostgreSQL full-text search (Reciprocal Rank Fusion).
+- **Search:** pgvector similarity search combined with PostgreSQL full-text search (Reciprocal Rank Fusion), optionally re-ordered by a local cross-encoder.
 - **Security:** Google refresh tokens are encrypted at rest with Fernet. Logs never record tokens or Doc titles.
 
 ## Quick start
@@ -130,12 +130,13 @@ For a deployed instance, add its frontend origin and backend callback URI to the
 
 Every setting lives in `.env`, and [`.env.example`](.env.example) lists them all. The ones you're most likely to change:
 
-| Setting                                    | Default                           | Notes                                                                                         |
-| ------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------- |
-| `CHAT_MODEL`                               | `gpt-4.1`                         | Smaller models answered from unrelated Docs in testing.                                       |
-| `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | Changing them requires re-indexing with a new processing plan.                                |
-| `TOKEN_ENCRYPTION_KEY`                     | none                              | Accepts a comma-separated list, for key rotation.                                             |
-| `SYNC_CONCURRENCY`                         | `4`                               | Docs downloaded and embedded at once during a sync (1–16). Lower it if syncs hit rate limits. |
+| Setting                                    | Default                           | Notes                                                                                            |
+| ------------------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `CHAT_MODEL`                               | `gpt-4.1`                         | Smaller models answered from unrelated Docs in testing.                                          |
+| `EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | `text-embedding-3-small` / `1536` | Changing them requires re-indexing with a new processing plan.                                   |
+| `TOKEN_ENCRYPTION_KEY`                     | none                              | Accepts a comma-separated list, for key rotation.                                                |
+| `SYNC_CONCURRENCY`                         | `4`                               | Docs downloaded and embedded at once during a sync (1–16). Lower it if syncs hit rate limits.    |
+| `RERANKER`                                 | `none`                            | `cross-encoder` re-orders hybrid results with a local model (`RERANKER_MODEL`, downloaded once). |
 
 To rotate the token key:
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.models.processing_plan import ProcessingPlan
 from app.services.document_processing.embeddings import EmbeddingProvider
 from app.services.generation import GroundedContext
-from app.services.retrieval.hybrid_retrieval import search_hybrid
+from app.services.retrieval.hybrid_retrieval import Reranker, search_hybrid
 from app.services.retrieval.metadata_retrieval import search_by_metadata
 from app.services.retrieval.query_routing import QueryStrategy, route_query
 from app.services.retrieval.retrieval_results import NormalizedRetrievalResult, normalize_result
@@ -39,6 +39,7 @@ def retrieve_for_question(
     *,
     top_k: int,
     filters: MetadataFilters | None = None,
+    reranker: Reranker | None = None,
 ) -> tuple[QueryStrategy, tuple[NormalizedRetrievalResult, ...]]:
     """Route the question to metadata or hybrid search and return normalized results.
 
@@ -67,7 +68,13 @@ def retrieve_for_question(
     if given != MetadataFilters():
         raise ValueError("filters are only supported for metadata questions")
     hybrid_results = search_hybrid(
-        session, user_id, question, processing_plan, embedding_provider, top_k=top_k
+        session,
+        user_id,
+        question,
+        processing_plan,
+        embedding_provider,
+        top_k=top_k,
+        reranker=reranker,
     )
     return route.strategy, tuple(normalize_result(result, "hybrid") for result in hybrid_results)
 

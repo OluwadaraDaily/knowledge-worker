@@ -110,6 +110,9 @@ sequenceDiagram
     API->>AI: embed the question with the plan's embedding model
     API->>DB: vector top 10 + keyword top 10
     API->>API: fuse with Reciprocal Rank Fusion (k = 60)
+    opt RERANKER=cross-encoder
+        API->>API: fuse top 30 of each instead, score every pair with a local cross-encoder, keep the best
+    end
     API->>AI: question + retrieved chunks as numbered sources (CHAT_MODEL)
     AI-->>API: JSON: check, answer, citations [source ids]
     API->>API: validate that every citation points at a supplied source

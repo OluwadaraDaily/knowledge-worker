@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=1536, gt=0)
     chat_model: str = "gpt-4.1"
+    # Re-orders hybrid search results with a local cross-encoder before answering; off by default.
+    reranker: Literal["none", "cross-encoder"] = "none"
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     # Docs downloaded and embedded at once during a sync; 1 processes them one by one.
     sync_concurrency: int = Field(default=4, ge=1, le=16)
     # The sync worker queues an incremental sync this often for each synced account; 0 = off.

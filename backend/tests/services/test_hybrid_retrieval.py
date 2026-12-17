@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+from dataclasses import replace
 from typing import cast
 from uuid import UUID
 
@@ -100,4 +102,93 @@ def test_search_hybrid_rejects_nonpositive_rrf_constant() -> None:
             config(),
             cast(EmbeddingProvider, Provider()),
             rrf_k=0,
+        )
+
+
+class ContentReranker:
+    """Scores each text by a fixed table, so the test sets the reranker's order."""
+
+    def __init__(self, scores: dict[str, float]) -> None:
+        self.scores = scores
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.calls.append((query, list(texts)))
+        return [self.scores[text] for text in texts]
+
+
+def _stub_searches(monkeypatch: pytest.MonkeyPatch, fetched: list[int]) -> None:
+    def vectors(*_args: object, top_k: int, **_kwargs: object) -> tuple[VectorSearchResult, ...]:
+        fetched.append(top_k)
+        return tuple(replace(vector_result(i), content=f"chunk {i}") for i in (1, 2))
+
+    def keywords(*_args: object, top_k: int, **_kwargs: object) -> tuple[KeywordSearchResult, ...]:
+        fetched.append(top_k)
+        return tuple(replace(keyword_result(i), content=f"chunk {i}") for i in (2, 3))
+
+    monkeypatch.setattr("app.services.retrieval.hybrid_retrieval.search_by_vector", vectors)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retrieval.search_by_keyword", keywords)
+
+
+def test_reranker_reorders_a_wider_pool_and_keeps_top_k(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[int] = []
+    _stub_searches(monkeypatch, fetched)
+    # RRF puts chunk 2 first (both methods found it); the reranker prefers chunk 3.
+    reranker = ContentReranker({"chunk 1": -2.0, "chunk 2": 0.5, "chunk 3": 4.0})
+
+    results = search_hybrid(
+        cast(Session, SessionStub()),
+        UUID(int=20),
+        "query",
+        config(),
+        cast(EmbeddingProvider, Provider()),
+        top_k=2,
+        reranker=reranker,
+        pool_size=30,
+    )
+
+    assert fetched == [30, 30]
+    # Every fused candidate is scored, in RRF order, against the question.
+    assert reranker.calls == [("query", ["chunk 2", "chunk 1", "chunk 3"])]
+    assert [(r.chunk_id.int, r.rerank_score) for r in results] == [(3, 4.0), (2, 0.5)]
+    # RRF details stay on the result, so evals can compare the two orders.
+    assert results[0].keyword_rank == 2
+    assert results[0].vector_rank is None
+
+
+def test_without_a_reranker_hybrid_fetches_only_top_k(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[int] = []
+    _stub_searches(monkeypatch, fetched)
+
+    results = search_hybrid(
+        cast(Session, SessionStub()),
+        UUID(int=20),
+        "query",
+        config(),
+        cast(EmbeddingProvider, Provider()),
+        top_k=2,
+    )
+
+    assert fetched == [2, 2]
+    assert [r.chunk_id.int for r in results] == [2, 1]
+    assert all(r.rerank_score is None for r in results)
+
+
+def test_reranker_returning_the_wrong_number_of_scores_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_searches(monkeypatch, [])
+
+    class ShortReranker:
+        def score(self, query: str, texts: Sequence[str]) -> list[float]:
+            return [1.0]
+
+    with pytest.raises(ValueError):
+        search_hybrid(
+            cast(Session, SessionStub()),
+            UUID(int=20),
+            "query",
+            config(),
+            cast(EmbeddingProvider, Provider()),
+            reranker=ShortReranker(),
         )
