@@ -1,4 +1,6 @@
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -11,6 +13,7 @@ LOADS: list[str] = []
 
 class FakeCrossEncoder:
     def __init__(self, model: str) -> None:
+        time.sleep(0.05)  # as slow to load as a model, so concurrent first calls overlap
         LOADS.append(model)
 
 
@@ -44,6 +47,17 @@ def test_cross_encoder_setting_loads_the_configured_model_once(
     assert first is not None
     assert first is second
     assert LOADS == ["Xenova/ms-marco-MiniLM-L-12-v2"]
+
+
+def test_concurrent_first_requests_load_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RERANKER", "cross-encoder")
+    get_settings()  # read settings once, so the threads only race on the model
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        rerankers = list(pool.map(lambda _: get_optional_reranker(), range(8)))
+
+    assert len(LOADS) == 1
+    assert all(reranker is rerankers[0] for reranker in rerankers)
 
 
 def test_an_unknown_reranker_setting_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
