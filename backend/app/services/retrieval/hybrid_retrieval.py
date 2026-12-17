@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -15,6 +16,11 @@ logger = logging.getLogger(__name__)
 
 # Candidates each method hands the reranker; a wider pool lets it find chunks RRF ranked low.
 RERANK_POOL_SIZE = 30
+# Past this, chat answers with the RRF order instead of waiting on the reranker.
+RERANK_TIMEOUT_SECONDS = 2.0
+# shortcut: a timed-out score() keeps running in its thread (Python can't stop it), and calls
+# queued behind it time out too, so a stuck model degrades chat to RRF rather than blocking it.
+_rerank_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rerank")
 
 
 class Reranker(Protocol):
@@ -69,6 +75,30 @@ class HybridSearchResult:
     rerank_score: float | None = None
 
 
+def _rerank_scores(
+    reranker: Reranker, query: str, ranked: Sequence[_FusedCandidate], timeout: float
+) -> list[float] | None:
+    """The reranker's scores, or None to keep the RRF order; never logs the question."""
+    texts = [candidate.result.content for candidate in ranked]
+    future = _rerank_threads.submit(reranker.score, query, texts)
+    try:
+        scores = future.result(timeout=timeout)
+    except TimeoutError:
+        logger.warning("Reranker took over %.1fs; keeping the RRF order", timeout)
+        return None
+    except Exception as error:
+        logger.warning("Reranker failed (%s); keeping the RRF order", type(error).__name__)
+        return None
+    if len(scores) != len(texts):
+        logger.warning(
+            "Reranker returned %d scores for %d results; keeping the RRF order",
+            len(scores),
+            len(texts),
+        )
+        return None
+    return scores
+
+
 def search_hybrid(
     session: Session,
     user_id: UUID,
@@ -80,11 +110,14 @@ def search_hybrid(
     rrf_k: int = 60,
     reranker: Reranker | None = None,
     pool_size: int = RERANK_POOL_SIZE,
+    rerank_timeout: float = RERANK_TIMEOUT_SECONDS,
 ) -> tuple[HybridSearchResult, ...]:
     """Fuse vector and keyword rankings with deterministic Reciprocal Rank Fusion.
 
     With a reranker, each method returns `pool_size` candidates, and the reranker's
-    scores replace the RRF order before the top `top_k` are kept.
+    scores replace the RRF order before the top `top_k` are kept. If the reranker fails,
+    returns the wrong number of scores or takes longer than `rerank_timeout` seconds,
+    the RRF order is kept and a warning is logged.
     """
     if top_k <= 0:
         raise ValueError("top_k must be positive")
@@ -114,8 +147,10 @@ def search_hybrid(
         candidates.values(),
         key=lambda candidate: (-candidate.score, str(candidate.result.chunk_id)),
     )
-    if reranker and ranked:
-        scores = reranker.score(query, [candidate.result.content for candidate in ranked])
+    scores = (
+        _rerank_scores(reranker, query, ranked, rerank_timeout) if reranker and ranked else None
+    )
+    if scores is not None:
         for candidate, rerank_score in zip(ranked, scores, strict=True):
             candidate.rerank_score = rerank_score
         # A stable sort, so equal reranker scores keep their RRF order.
@@ -126,7 +161,7 @@ def search_hybrid(
         len(vector_results),
         len(keyword_results),
         len(ranked),
-        " (reranked)" if reranker else "",
+        " (reranked)" if scores is not None else "",
     )
     return tuple(
         HybridSearchResult(
